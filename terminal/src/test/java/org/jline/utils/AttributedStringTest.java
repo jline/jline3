@@ -11,6 +11,7 @@ package org.jline.utils;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.Collections;
 
 import org.jline.terminal.impl.DumbTerminal;
 import org.junit.jupiter.api.Test;
@@ -197,6 +198,56 @@ class AttributedStringTest {
         assertEquals("pre", AttributedString.stripAnsi("pre\033Ppayload"));
         // Trailing ESC inside the string (start of a potential ST) must not leak either
         assertEquals("pre", AttributedString.stripAnsi("pre\033]0;payload\033"));
+    }
+
+    @Test
+    void fromAnsiDropsEscapeSequencesWithoutCsi() {
+        // ECMA-35 escape sequences that are neither CSI nor a string: ESC and a single final
+        // byte (ESC c resets the terminal, ESC Z asks it to identify itself on stdin, ESC 7 and
+        // ESC 8 save and restore the cursor, ESC = switches the keypad mode) or ESC, one or more
+        // intermediate bytes 0x20-0x2F and a final byte (ESC # 8 fills the screen with E, ESC ( 0
+        // designates the line drawing set). A terminal executes them like CSI and OSC, so they
+        // must not survive the stripping either. The ESC also used to count as a visible column.
+        AttributedString s = AttributedString.fromAnsi("A\033cB");
+        assertEquals("AB", s.toString());
+        assertEquals("AB", s.toAnsi());
+        assertEquals(2, s.columnLength());
+        assertEquals("AB", AttributedString.stripAnsi("A\033ZB"));
+        assertEquals("AB", AttributedString.stripAnsi("A\033=B"));
+        assertEquals("AB", AttributedString.stripAnsi("A\0337B\0338"));
+        assertEquals("AB", AttributedString.stripAnsi("A\033#8B"));
+        assertEquals("AB", AttributedString.stripAnsi("A\033(0B"));
+        assertEquals("AB", AttributedString.stripAnsi("A\033%/GB"));
+        // ESC k ... ESC \ renames the window under GNU screen and tmux: the two sequences are
+        // dropped, the title bytes are plain text
+        assertEquals("ApwnedB", AttributedString.stripAnsi("A\033kpwned\033\\B"));
+        // SGR styling after a dropped sequence is unaffected
+        assertEquals(
+                "\033[31mred\033[0m",
+                AttributedString.fromAnsi("\033c\033[31mred\033[0m").toAnsi());
+        // ESC followed by a byte outside 0x20-0x7E is not a sequence: the ESC is dropped and the
+        // character is text, as for a control character
+        assertEquals("AéB", AttributedString.fromAnsi("A\033éB").toAnsi());
+        assertEquals("AéB", AttributedString.stripAnsi("A\033(éB"));
+        // trailing incomplete sequence
+        assertEquals("A", AttributedString.stripAnsi("A\033("));
+    }
+
+    @Test
+    void fromAnsiTogglesAltCharsetWithEscapeSequence() {
+        // When the terminal's enter/exit alt charset capabilities are escape sequences (xterm:
+        // ESC ( 0 and ESC ( B) they are consumed and still switch the line drawing translation.
+        AttributedString s = AttributedString.fromAnsi(
+                "\033(0lqk\033(Bx\033(0mqj", Collections.singletonList(0), "\033(0", "\033(B");
+        assertEquals("┌─┐x└─┘", s.toString());
+        assertEquals(7, s.columnLength());
+        // Shift Out / Shift In (screen: ^N and ^O) keep working as well
+        AttributedString t = AttributedString.fromAnsi("\016lqk\017x", Collections.singletonList(0), "\016", "\017");
+        assertEquals("┌─┐x", t.toString());
+        // the exit sequence is only recognised while in the alternate charset, the entry
+        // sequence only outside of it
+        AttributedString u = AttributedString.fromAnsi("\033(Blqk", Collections.singletonList(0), "\033(0", "\033(B");
+        assertEquals("lqk", u.toString());
     }
 
     @Test

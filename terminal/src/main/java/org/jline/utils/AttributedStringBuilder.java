@@ -878,19 +878,35 @@ public class AttributedStringBuilder extends AttributedCharSequence implements A
                 } else {
                     ansiState = 3; // any other byte (including '[' = CSI): not an ST, return to string-discard
                 }
+            } else if ((ansiState == 1 || ansiState == 5) && c >= 0x20 && c <= 0x7e) {
+                // Any other escape sequence (ECMA-35): ESC, zero or more intermediate bytes in
+                // 0x20-0x2F and a final byte in 0x30-0x7E, such as ESC c (reset the terminal),
+                // ESC Z (identify, the answer is injected into stdin), ESC # 8 (fill the screen)
+                // or ESC ( 0 (designate the line drawing set). They drive the terminal like CSI
+                // and the string sequences do, so they are dropped as well. The one sequence pair
+                // that matters for the text, the terminal's enter/exit alt charset capabilities
+                // (xterm: ESC ( 0 and ESC ( B), is honored by switching the translation instead.
+                if (ansiState == 1) {
+                    ansiStart = i - 1;
+                }
+                if (c >= 0x30) {
+                    ansiState = 0;
+                    if (altIn != null && altOut != null) {
+                        char[] alt = inAltCharset ? altOut : altIn;
+                        if (alt.length == i + 1 - ansiStart
+                                && ansi.regionMatches(ansiStart, String.valueOf(alt), 0, alt.length)) {
+                            inAltCharset = !inAltCharset;
+                        }
+                    }
+                } else {
+                    ansiState = 5;
+                }
             } else {
                 if (ansiState >= 1) {
                     // A terminal executes a C0 control (and ignores DEL) without leaving the escape
                     // sequence, so a lone ESC kept in front of one still turns a following ] [ P ...
-                    // into OSC, CSI, DCS: only keep the ESC when a printable character follows it.
-                    if (c >= ' ' && c != 0x7f) {
-                        ensureCapacity(length + 1);
-                        buffer[length++] = 27;
-                        if (ansiState >= 2) {
-                            ensureCapacity(length + 1);
-                            buffer[length++] = '[';
-                        }
-                    }
+                    // into OSC, CSI, DCS. A byte above 0x7E cannot continue a sequence either. The
+                    // pending ESC (and intermediates) are dropped; the character itself is text.
                     ansiState = 0;
                     nonSgrSeen = false;
                 }
