@@ -638,11 +638,13 @@ public class AttributedStringBuilder extends AttributedCharSequence implements A
         ensureCapacity(length + ansi.length());
         for (int i = 0; i < ansi.length(); i++) {
             char c = ansi.charAt(i);
-            if ((ansiState == 0 || ansiState == 1) && c == 27) {
-                // A second ESC restarts the escape sequence, as it does on a terminal. Flushing the
-                // first one would leave ESC ESC ] ... in the output, which is still read as OSC.
+            if ((ansiState == 0 || ansiState == 1 || ansiState == 5) && c == 27) {
+                // A second ESC restarts the escape sequence, as it does on a terminal, also after
+                // intermediate bytes (ESC ( ESC ] ...). Flushing the first one would leave
+                // ESC ESC ] ... in the output, which is still read as OSC.
                 ansiState = 1;
-            } else if ((ansiState == 1 && c == '[') || ((ansiState == 0 || ansiState == 1) && c == 0x9b)) {
+            } else if ((ansiState == 1 && c == '[')
+                    || ((ansiState == 0 || ansiState == 1 || ansiState == 5) && c == 0x9b)) {
                 // ESC [ or its single-character 8-bit form CSI (U+009B)
                 ansiState = 2;
                 ansiStart = i + 1;
@@ -842,12 +844,13 @@ public class AttributedStringBuilder extends AttributedCharSequence implements A
                     }
                 }
             } else if ((ansiState == 1 && (c == ']' || c == 'P' || c == 'X' || c == '^' || c == '_'))
-                    || ((ansiState == 0 || ansiState == 1)
+                    || ((ansiState == 0 || ansiState == 1 || ansiState == 5)
                             && (c == 0x9d || c == 0x90 || c == 0x98 || c == 0x9e || c == 0x9f))) {
                 // OSC (]), DCS (P), SOS (X), PM (^) or APC (_) introducer, either as ESC + char or
                 // as the single-character 8-bit C1 form (U+009D, U+0090, U+0098, U+009E, U+009F).
-                // The 8-bit C1 form is also recognised when ansiState == 1 (after ESC): ESC followed
-                // by a C1 string-introducer consumes both bytes instead of emitting the pending ESC.
+                // The 8-bit C1 form is also recognised when ansiState == 1 (after ESC) or 5 (after
+                // ESC and intermediate bytes): the C1 introducer takes over from the pending ESC
+                // instead of the pending bytes being emitted.
                 // These carry a string payload terminated by ST (ESC \\ or U+009C) — and for OSC
                 // additionally by BEL (xterm convention) — and can drive the
                 // terminal itself (set the window title, write the clipboard via OSC 52, ...). When
@@ -905,8 +908,9 @@ public class AttributedStringBuilder extends AttributedCharSequence implements A
                 if (ansiState >= 1) {
                     // A terminal executes a C0 control (and ignores DEL) without leaving the escape
                     // sequence, so a lone ESC kept in front of one still turns a following ] [ P ...
-                    // into OSC, CSI, DCS. A byte above 0x7E cannot continue a sequence either. The
-                    // pending ESC (and intermediates) are dropped; the character itself is text.
+                    // into OSC, CSI, DCS. A byte above 0x7E (other than the C1 introducers handled
+                    // above) cannot continue a sequence either. The pending ESC (and intermediates)
+                    // are dropped; the character itself is text.
                     ansiState = 0;
                     nonSgrSeen = false;
                 }

@@ -214,7 +214,7 @@ class AttributedStringTest {
         assertEquals(2, s.columnLength());
         assertEquals("AB", AttributedString.stripAnsi("A\033ZB"));
         assertEquals("AB", AttributedString.stripAnsi("A\033=B"));
-        assertEquals("AB", AttributedString.stripAnsi("A\0337B\0338"));
+        assertEquals("AB", AttributedString.stripAnsi("A\u001b7B\u001b8"));
         assertEquals("AB", AttributedString.stripAnsi("A\033#8B"));
         assertEquals("AB", AttributedString.stripAnsi("A\033(0B"));
         assertEquals("AB", AttributedString.stripAnsi("A\033%/GB"));
@@ -231,6 +231,23 @@ class AttributedStringTest {
         assertEquals("AéB", AttributedString.stripAnsi("A\033(éB"));
         // trailing incomplete sequence
         assertEquals("A", AttributedString.stripAnsi("A\033("));
+    }
+
+    @Test
+    void fromAnsiRestartsSequenceAfterIntermediateBytes() {
+        // ESC, a 7-bit or 8-bit CSI, or an 8-bit C1 string introducer arriving after ESC and
+        // intermediate bytes restarts parsing, as on a terminal: the OSC 52 payload (clipboard
+        // write) and the CSI must not be let through as text because an incomplete sequence
+        // precedes them.
+        assertEquals("AB", AttributedString.stripAnsi("A\033(\033]52;c;cHduZWQ=\007B"));
+        assertEquals("AB", AttributedString.stripAnsi("A\033(\u009d52;c;cHduZWQ=\007B"));
+        assertEquals("AB", AttributedString.stripAnsi("A\033(\u0090payload\u009cB"));
+        assertEquals("AB", AttributedString.stripAnsi("A\033#\u009b2JB"));
+        assertEquals("AB", AttributedString.stripAnsi("A\033#\033[2JB"));
+        // the SGR of the restarted sequence applies
+        assertEquals(
+                "A\033[31mB\033[0m",
+                AttributedString.fromAnsi("A\033(\033[31mB").toAnsi());
     }
 
     @Test
