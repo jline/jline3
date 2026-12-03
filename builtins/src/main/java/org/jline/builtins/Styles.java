@@ -164,6 +164,7 @@ public class Styles {
 
     public static StyleResolver style(String style) {
         Map<String, String> colors = Arrays.stream(style.split(":"))
+                .filter(element -> !element.isEmpty())
                 .collect(Collectors.toMap(s -> s.substring(0, s.indexOf('=')), s -> s.substring(s.indexOf('=') + 1)));
         return new StyleResolver(new StyleCompiler(colors)::getStyle);
     }
