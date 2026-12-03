@@ -147,11 +147,13 @@ set "result_var=%~1"
 set API_URL=https://api.github.com/repos/gnodet/mvx/releases/latest
 
 rem Use PowerShell to get the latest version
-for /f "delims=" %%i in ('powershell -Command "& {[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $response = Invoke-RestMethod -Uri '%API_URL%' -UseBasicParsing; $response.tag_name -replace '^v', ''}"') do (
+for /f "delims=" %%i in ('powershell -Command "& {[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; try { $response = Invoke-RestMethod -Uri '%API_URL%' -UseBasicParsing -ErrorAction Stop; $response.tag_name -replace '^v', '' } catch { exit 1 }}" 2^>nul') do (
     set "%result_var%=%%i"
 )
 
-if "!%result_var%!"=="" (
+rem Check if we got a valid version
+set "version_value=!%result_var%!"
+if "!version_value!"=="" (
     exit /b 1
 )
 exit /b 0

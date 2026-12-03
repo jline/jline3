@@ -126,8 +126,9 @@ get_latest_version() {
         return 1
     fi
 
-    if [ -z "$version" ]; then
-        echo "Error: No releases found. Please specify a version in .mvx/mvx.properties" >&2
+    # Validate that we got a reasonable version string (should be numbers and dots, possibly with suffixes)
+    if [ -z "$version" ] || ! echo "$version" | grep -qE '^[0-9]+\.[0-9]+'; then
+        echo "Error: Failed to fetch latest version from GitHub API (rate limit or network issue). Please specify a version in .mvx/mvx.properties" >&2
         return 1
     fi
 
