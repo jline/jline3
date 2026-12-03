@@ -74,6 +74,9 @@ public class StyleResolver {
      */
     private static Integer colorRgb(String name) {
         name = name.toLowerCase(Locale.US);
+        if (name.isEmpty()) {
+            return null;
+        }
         // check hexadecimal color
         if (name.charAt(0) == 'x' || name.charAt(0) == '#') {
             try {
@@ -105,7 +108,9 @@ public class StyleResolver {
     private static Integer color(String name) {
         int flags = 0;
 
-        if (name.equals("default")) {
+        if (name.isEmpty()) {
+            return null;
+        } else if (name.equals("default")) {
             return -1;
         }
         // extract bright flag from color name
