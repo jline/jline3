@@ -13,6 +13,7 @@ import java.io.IOError;
 import java.io.IOException;
 import java.io.StringWriter;
 import java.util.ArrayDeque;
+import java.util.Arrays;
 
 /**
  * Utility class for terminal cursor and screen manipulation using ANSI escape sequences.
@@ -48,8 +49,14 @@ import java.util.ArrayDeque;
  */
 public final class Curses {
 
-    private static final Object[] sv = new Object[26];
-    private static final Object[] dv = new Object[26];
+    /**
+     * Static terminfo variables ({@code %PA}-{@code %PZ}). These keep their value between
+     * capability expansions, so they are held per thread: {@link #tputs(Appendable, String, Object...)}
+     * is a static entry point and several terminals in the same JVM expand capabilities
+     * concurrently. Dynamic variables ({@code %Pa}-{@code %Pz}) belong to a single expansion
+     * and live in a local array in {@link #doTputs}.
+     */
+    private static final ThreadLocal<Object[]> sv = ThreadLocal.withInitial(Curses::newVars);
 
     private static final int IFTE_NONE = 0;
     private static final int IFTE_IF = 1;
@@ -57,6 +64,19 @@ public final class Curses {
     private static final int IFTE_ELSE = 3;
 
     private Curses() {}
+
+    /**
+     * Returns a fresh set of terminfo variables. Unset variables read as 0, as they do
+     * in terminfo, so a capability that reads a variable it has not written gets a
+     * defined value instead of whatever was left behind.
+     *
+     * @return the 26 variable slots, all zero
+     */
+    private static Object[] newVars() {
+        Object[] vars = new Object[26];
+        Arrays.fill(vars, 0);
+        return vars;
+    }
 
     /**
      * Print the given terminal capabilities
@@ -95,6 +115,9 @@ public final class Curses {
         int ifte = IFTE_NONE;
         boolean exec = true;
         ArrayDeque<Object> stack = new ArrayDeque<>();
+        // Dynamic variables (%Pa-%Pz) are local to this expansion; allocated on first use
+        // so capabilities that never reference them stay allocation free.
+        Object[] dv = null;
         while (index < length) {
             char ch = str.charAt(index++);
             switch (ch) {
@@ -186,11 +209,14 @@ public final class Curses {
                             ch = str.charAt(index++);
                             if (ch >= 'a' && ch <= 'z') {
                                 if (exec) {
+                                    if (dv == null) {
+                                        dv = newVars();
+                                    }
                                     dv[ch - 'a'] = stack.pop();
                                 }
                             } else if (ch >= 'A' && ch <= 'Z') {
                                 if (exec) {
-                                    sv[ch - 'A'] = stack.pop();
+                                    sv.get()[ch - 'A'] = stack.pop();
                                 }
                             } else {
                                 throw new IllegalArgumentException();
@@ -200,11 +226,14 @@ public final class Curses {
                             ch = str.charAt(index++);
                             if (ch >= 'a' && ch <= 'z') {
                                 if (exec) {
+                                    if (dv == null) {
+                                        dv = newVars();
+                                    }
                                     stack.push(dv[ch - 'a']);
                                 }
                             } else if (ch >= 'A' && ch <= 'Z') {
                                 if (exec) {
-                                    stack.push(sv[ch - 'A']);
+                                    stack.push(sv.get()[ch - 'A']);
                                 }
                             } else {
                                 throw new IllegalArgumentException();
