@@ -644,12 +644,14 @@ public class AttributedStringBuilder extends AttributedCharSequence implements A
                 // intermediate bytes (ESC ( ESC ] ...). Flushing the first one would leave
                 // ESC ESC ] ... in the output, which is still read as OSC.
                 ansiState = 1;
+                altMatched = 0;
             } else if ((ansiState == 1 && c == '[')
                     || ((ansiState == 0 || ansiState == 1 || ansiState == 5) && c == 0x9b)) {
                 // ESC [ or its single-character 8-bit form CSI (U+009B)
                 ansiState = 2;
                 ansiStart = i + 1;
                 nonSgrSeen = false;
+                altMatched = 0;
             } else if (ansiState == 2) {
                 if (c == 27) {
                     // ESC aborts the current CSI and starts a new escape sequence
@@ -859,6 +861,7 @@ public class AttributedStringBuilder extends AttributedCharSequence implements A
                 // must not reach the terminal, so drop the whole sequence instead of emitting it.
                 belTerminatesString = c == ']' || c == 0x9d; // BEL only terminates OSC
                 ansiState = 3;
+                altMatched = 0;
             } else if (ansiState == 3) {
                 if (c == 0x9c || (belTerminatesString && c == 7)) {
                     belTerminatesString = false;

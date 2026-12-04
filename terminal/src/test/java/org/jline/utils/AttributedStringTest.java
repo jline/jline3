@@ -284,6 +284,13 @@ class AttributedStringTest {
                 "",
                 AttributedString.fromAnsi("\033(0", Collections.singletonList(0), "\033(0\016", "\017")
                         .toString());
+        // An intervening CSI sequence between the escape prefix and the continuation must
+        // clear the partial match — the capability bytes were not contiguous and
+        // translation must not activate
+        assertEquals(
+                "xlqk",
+                AttributedString.fromAnsi("\033(0\033[31mxlqk", Collections.singletonList(0), "\033(0x", "\017")
+                        .toString());
     }
 
     @Test
