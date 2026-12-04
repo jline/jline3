@@ -894,13 +894,27 @@ public class AttributedStringBuilder extends AttributedCharSequence implements A
                 }
                 if (c >= 0x30) {
                     ansiState = 0;
+                    int escapeLength = i + 1 - ansiStart;
+                    boolean isAltCharsetSequence = false;
                     if (altIn != null && altOut != null) {
                         char[] alt = inAltCharset ? altOut : altIn;
-                        if (alt.length == i + 1 - ansiStart
+                        if (alt.length == escapeLength
                                 && ansi.regionMatches(ansiStart, String.valueOf(alt), 0, alt.length)) {
+                            // Exact match: toggle the alt charset state
                             inAltCharset = !inAltCharset;
+                            isAltCharsetSequence = true;
+                        } else if (alt.length > escapeLength
+                                && ansi.regionMatches(ansiStart, String.valueOf(alt), 0, escapeLength)) {
+                            // Prefix match: write the escape sequence to the buffer so buffer matching
+                            // can recognize the full compound sequence (e.g., ESC ( 0 SO) later
+                            ensureCapacity(length + escapeLength);
+                            for (int j = ansiStart; j <= i; j++) {
+                                buffer[length++] = ansi.charAt(j);
+                            }
+                            isAltCharsetSequence = true;
                         }
                     }
+                    // Drop the escape sequence (for security) unless it's part of an alt charset capability
                 } else {
                     ansiState = 5;
                 }

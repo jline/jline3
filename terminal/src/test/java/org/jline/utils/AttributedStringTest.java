@@ -265,6 +265,11 @@ class AttributedStringTest {
         // sequence only outside of it
         AttributedString u = AttributedString.fromAnsi("\033(Blqk", Collections.singletonList(0), "\033(0", "\033(B");
         assertEquals("lqk", u.toString());
+        // Compound alt charset sequences (escape sequence + SO/SI) are supported: the escape
+        // prefix is written to the buffer so buffer matching can recognize the full sequence.
+        AttributedString v =
+                AttributedString.fromAnsi("\033(0\016lqk\017x", Collections.singletonList(0), "\033(0\016", "\017");
+        assertEquals("┌─┐x", v.toString());
     }
 
     @Test
