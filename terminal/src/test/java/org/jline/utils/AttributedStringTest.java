@@ -265,11 +265,25 @@ class AttributedStringTest {
         // sequence only outside of it
         AttributedString u = AttributedString.fromAnsi("\033(Blqk", Collections.singletonList(0), "\033(0", "\033(B");
         assertEquals("lqk", u.toString());
-        // Compound alt charset sequences (escape sequence + SO/SI) are supported: the escape
-        // prefix is written to the buffer so buffer matching can recognize the full sequence.
+        // A compound capability (an escape sequence followed by SO/SI, as in the AT&T and Dasher
+        // terminfo entries) is matched across the sequence and the characters after it
         AttributedString v =
                 AttributedString.fromAnsi("\033(0\016lqk\017x", Collections.singletonList(0), "\033(0\016", "\017");
         assertEquals("┌─┐x", v.toString());
+        assertEquals(4, v.columnLength());
+        AttributedString w = AttributedString.fromAnsi(
+                "\033(0\016lqk\033(B\017x", Collections.singletonList(0), "\033(0\016", "\033(B\017");
+        assertEquals("┌─┐x", w.toString());
+        // A compound capability that never completes leaves nothing behind: its bytes stay
+        // dropped like any other escape sequence instead of surfacing as text
+        assertEquals(
+                "x",
+                AttributedString.fromAnsi("\033(0x", Collections.singletonList(0), "\033(0\016", "\017")
+                        .toString());
+        assertEquals(
+                "",
+                AttributedString.fromAnsi("\033(0", Collections.singletonList(0), "\033(0\016", "\017")
+                        .toString());
     }
 
     @Test

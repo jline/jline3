@@ -633,6 +633,7 @@ public class AttributedStringBuilder extends AttributedCharSequence implements A
     public AttributedStringBuilder ansiAppend(String ansi) {
         int ansiStart = 0;
         int ansiState = 0;
+        int altMatched = 0; // characters of a compound alt charset capability consumed so far
         boolean nonSgrSeen = false;
         boolean belTerminatesString = false; // BEL (0x07) only terminates OSC, not DCS/SOS/PM/APC
         ensureCapacity(length + ansi.length());
@@ -895,26 +896,24 @@ public class AttributedStringBuilder extends AttributedCharSequence implements A
                 if (c >= 0x30) {
                     ansiState = 0;
                     int escapeLength = i + 1 - ansiStart;
-                    boolean isAltCharsetSequence = false;
                     if (altIn != null && altOut != null) {
                         char[] alt = inAltCharset ? altOut : altIn;
                         if (alt.length == escapeLength
                                 && ansi.regionMatches(ansiStart, String.valueOf(alt), 0, alt.length)) {
-                            // Exact match: toggle the alt charset state
                             inAltCharset = !inAltCharset;
-                            isAltCharsetSequence = true;
+                            altMatched = 0;
                         } else if (alt.length > escapeLength
                                 && ansi.regionMatches(ansiStart, String.valueOf(alt), 0, escapeLength)) {
-                            // Prefix match: write the escape sequence to the buffer so buffer matching
-                            // can recognize the full compound sequence (e.g., ESC ( 0 SO) later
-                            ensureCapacity(length + escapeLength);
-                            for (int j = ansiStart; j <= i; j++) {
-                                buffer[length++] = ansi.charAt(j);
-                            }
-                            isAltCharsetSequence = true;
+                            // The sequence is only the start of a compound capability (the AT&T and
+                            // Dasher terminfo entries use ESC ( 0 SO / ESC ( B SI): remember how much
+                            // of it has been seen and match the rest against the characters that
+                            // follow. The bytes stay out of the buffer, so an incomplete capability
+                            // is dropped like any other sequence instead of reaching the terminal.
+                            altMatched = escapeLength;
+                        } else {
+                            altMatched = 0;
                         }
                     }
-                    // Drop the escape sequence (for security) unless it's part of an alt charset capability
                 } else {
                     ansiState = 5;
                 }
@@ -927,6 +926,19 @@ public class AttributedStringBuilder extends AttributedCharSequence implements A
                     // are dropped; the character itself is text.
                     ansiState = 0;
                     nonSgrSeen = false;
+                }
+                if (altMatched > 0) {
+                    // A compound alt charset capability is partially matched: its remaining
+                    // characters are part of the capability, not text.
+                    char[] alt = inAltCharset ? altOut : altIn;
+                    if (c == alt[altMatched]) {
+                        if (++altMatched == alt.length) {
+                            inAltCharset = !inAltCharset;
+                            altMatched = 0;
+                        }
+                        continue;
+                    }
+                    altMatched = 0;
                 }
                 if (c == '\t' && tabs.defined()) {
                     insertTab(current);
