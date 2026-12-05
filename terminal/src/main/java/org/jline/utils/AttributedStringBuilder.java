@@ -633,20 +633,25 @@ public class AttributedStringBuilder extends AttributedCharSequence implements A
     public AttributedStringBuilder ansiAppend(String ansi) {
         int ansiStart = 0;
         int ansiState = 0;
+        int altMatched = 0; // characters of a compound alt charset capability consumed so far
         boolean nonSgrSeen = false;
         boolean belTerminatesString = false; // BEL (0x07) only terminates OSC, not DCS/SOS/PM/APC
         ensureCapacity(length + ansi.length());
         for (int i = 0; i < ansi.length(); i++) {
             char c = ansi.charAt(i);
-            if ((ansiState == 0 || ansiState == 1) && c == 27) {
-                // A second ESC restarts the escape sequence, as it does on a terminal. Flushing the
-                // first one would leave ESC ESC ] ... in the output, which is still read as OSC.
+            if ((ansiState == 0 || ansiState == 1 || ansiState == 5) && c == 27) {
+                // A second ESC restarts the escape sequence, as it does on a terminal, also after
+                // intermediate bytes (ESC ( ESC ] ...). Flushing the first one would leave
+                // ESC ESC ] ... in the output, which is still read as OSC.
                 ansiState = 1;
-            } else if ((ansiState == 1 && c == '[') || ((ansiState == 0 || ansiState == 1) && c == 0x9b)) {
+                altMatched = 0;
+            } else if ((ansiState == 1 && c == '[')
+                    || ((ansiState == 0 || ansiState == 1 || ansiState == 5) && c == 0x9b)) {
                 // ESC [ or its single-character 8-bit form CSI (U+009B)
                 ansiState = 2;
                 ansiStart = i + 1;
                 nonSgrSeen = false;
+                altMatched = 0;
             } else if (ansiState == 2) {
                 if (c == 27) {
                     // ESC aborts the current CSI and starts a new escape sequence
@@ -842,12 +847,13 @@ public class AttributedStringBuilder extends AttributedCharSequence implements A
                     }
                 }
             } else if ((ansiState == 1 && (c == ']' || c == 'P' || c == 'X' || c == '^' || c == '_'))
-                    || ((ansiState == 0 || ansiState == 1)
+                    || ((ansiState == 0 || ansiState == 1 || ansiState == 5)
                             && (c == 0x9d || c == 0x90 || c == 0x98 || c == 0x9e || c == 0x9f))) {
                 // OSC (]), DCS (P), SOS (X), PM (^) or APC (_) introducer, either as ESC + char or
                 // as the single-character 8-bit C1 form (U+009D, U+0090, U+0098, U+009E, U+009F).
-                // The 8-bit C1 form is also recognised when ansiState == 1 (after ESC): ESC followed
-                // by a C1 string-introducer consumes both bytes instead of emitting the pending ESC.
+                // The 8-bit C1 form is also recognised when ansiState == 1 (after ESC) or 5 (after
+                // ESC and intermediate bytes): the C1 introducer takes over from the pending ESC
+                // instead of the pending bytes being emitted.
                 // These carry a string payload terminated by ST (ESC \\ or U+009C) — and for OSC
                 // additionally by BEL (xterm convention) — and can drive the
                 // terminal itself (set the window title, write the clipboard via OSC 52, ...). When
@@ -855,6 +861,7 @@ public class AttributedStringBuilder extends AttributedCharSequence implements A
                 // must not reach the terminal, so drop the whole sequence instead of emitting it.
                 belTerminatesString = c == ']' || c == 0x9d; // BEL only terminates OSC
                 ansiState = 3;
+                altMatched = 0;
             } else if (ansiState == 3) {
                 if (c == 0x9c || (belTerminatesString && c == 7)) {
                     belTerminatesString = false;
@@ -878,21 +885,63 @@ public class AttributedStringBuilder extends AttributedCharSequence implements A
                 } else {
                     ansiState = 3; // any other byte (including '[' = CSI): not an ST, return to string-discard
                 }
+            } else if ((ansiState == 1 || ansiState == 5) && c >= 0x20 && c <= 0x7e) {
+                // Any other escape sequence (ECMA-35): ESC, zero or more intermediate bytes in
+                // 0x20-0x2F and a final byte in 0x30-0x7E, such as ESC c (reset the terminal),
+                // ESC Z (identify, the answer is injected into stdin), ESC # 8 (fill the screen)
+                // or ESC ( 0 (designate the line drawing set). They drive the terminal like CSI
+                // and the string sequences do, so they are dropped as well. The one sequence pair
+                // that matters for the text, the terminal's enter/exit alt charset capabilities
+                // (xterm: ESC ( 0 and ESC ( B), is honored by switching the translation instead.
+                if (ansiState == 1) {
+                    ansiStart = i - 1;
+                }
+                if (c >= 0x30) {
+                    ansiState = 0;
+                    int escapeLength = i + 1 - ansiStart;
+                    if (altIn != null && altOut != null) {
+                        char[] alt = inAltCharset ? altOut : altIn;
+                        if (alt.length == escapeLength
+                                && ansi.regionMatches(ansiStart, String.valueOf(alt), 0, alt.length)) {
+                            inAltCharset = !inAltCharset;
+                            altMatched = 0;
+                        } else if (alt.length > escapeLength
+                                && ansi.regionMatches(ansiStart, String.valueOf(alt), 0, escapeLength)) {
+                            // The sequence is only the start of a compound capability (the AT&T and
+                            // Dasher terminfo entries use ESC ( 0 SO / ESC ( B SI): remember how much
+                            // of it has been seen and match the rest against the characters that
+                            // follow. The bytes stay out of the buffer, so an incomplete capability
+                            // is dropped like any other sequence instead of reaching the terminal.
+                            altMatched = escapeLength;
+                        } else {
+                            altMatched = 0;
+                        }
+                    }
+                } else {
+                    ansiState = 5;
+                }
             } else {
                 if (ansiState >= 1) {
                     // A terminal executes a C0 control (and ignores DEL) without leaving the escape
                     // sequence, so a lone ESC kept in front of one still turns a following ] [ P ...
-                    // into OSC, CSI, DCS: only keep the ESC when a printable character follows it.
-                    if (c >= ' ' && c != 0x7f) {
-                        ensureCapacity(length + 1);
-                        buffer[length++] = 27;
-                        if (ansiState >= 2) {
-                            ensureCapacity(length + 1);
-                            buffer[length++] = '[';
-                        }
-                    }
+                    // into OSC, CSI, DCS. A byte above 0x7E (other than the C1 introducers handled
+                    // above) cannot continue a sequence either. The pending ESC (and intermediates)
+                    // are dropped; the character itself is text.
                     ansiState = 0;
                     nonSgrSeen = false;
+                }
+                if (altMatched > 0) {
+                    // A compound alt charset capability is partially matched: its remaining
+                    // characters are part of the capability, not text.
+                    char[] alt = inAltCharset ? altOut : altIn;
+                    if (c == alt[altMatched]) {
+                        if (++altMatched == alt.length) {
+                            inAltCharset = !inAltCharset;
+                            altMatched = 0;
+                        }
+                        continue;
+                    }
+                    altMatched = 0;
                 }
                 if (c == '\t' && tabs.defined()) {
                     insertTab(current);
