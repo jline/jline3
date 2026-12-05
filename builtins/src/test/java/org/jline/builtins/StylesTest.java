@@ -8,9 +8,12 @@
  */
 package org.jline.builtins;
 
+import org.jline.utils.AttributedStyle;
+import org.jline.utils.StyleResolver;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -32,6 +35,22 @@ class StylesTest {
         final boolean stylePattern = Styles.isStylePattern(STANDARD_COLORS);
 
         assertTrue(stylePattern);
+    }
+
+    @Test
+    void testEmptyStyle() {
+        assertTrue(Styles.isStylePattern(""));
+        assertEquals(AttributedStyle.DEFAULT, Styles.style("").resolve(".di"));
+    }
+
+    @Test
+    void testStyleWithEmptyElements() {
+        final String style = ":di=1;34::fi=:";
+        assertTrue(Styles.isStylePattern(style));
+
+        final StyleResolver resolver = Styles.style(style);
+        assertEquals(AttributedStyle.DEFAULT.bold().foreground(AttributedStyle.BLUE), resolver.resolve(".di"));
+        assertEquals(AttributedStyle.DEFAULT, resolver.resolve(".fi"));
     }
 
     @Test
