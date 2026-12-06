@@ -138,7 +138,7 @@ color ,green      "\t*"
 ## Creating Nanorc Themes
 
 You can define your nanorc theme using a 16-color palette and switch between different color themes by changing your terminal palette. Available themes and installation instructions can be found in projects like:
-- [Gogh](https://mayccoll.github.io/Gogh/)
+- [Gogh](https://gogh-co.github.io/Gogh/)
 - [iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes)
 - [microsoft/ColorTool](https://github.com/microsoft/terminal/tree/main/src/tools/ColorTool)
 
