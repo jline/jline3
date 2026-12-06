@@ -9,6 +9,7 @@
 package org.jline.reader.impl;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 
@@ -18,15 +19,19 @@ import org.jline.reader.Expander;
 import org.jline.reader.History;
 import org.jline.reader.LineReader;
 import org.jline.reader.LineReader.Option;
+import org.jline.reader.LineReader.SuggestionType;
 import org.jline.reader.Reference;
 import org.jline.reader.Widget;
+import org.jline.reader.impl.completer.StringsCompleter;
 import org.jline.reader.impl.history.DefaultHistory;
+import org.jline.utils.AttributedString;
 import org.jline.utils.Curses;
 import org.jline.utils.InfoCmp.Capability;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -72,6 +77,41 @@ class TerminalReaderTest extends ReaderTestSupport {
         // a replayed command after a masked read must use the current call's callback
         reader.addCommandsInBuffer(Collections.singletonList("echo a\\b"));
         assertEquals("echo ab", reader.readLine());
+    }
+
+    @Test
+    void testMaskedInputIsNotCompleted() throws IOException {
+        reader.setCompleter(new StringsCompleter("secret-host", "secret-key"));
+        reader.setOpt(Option.AUTO_LIST);
+        reader.unsetOpt(Option.AUTO_MENU);
+        reader.unsetOpt(Option.LIST_AMBIGUOUS);
+        mask = '*';
+        // Tab must neither insert the common prefix nor list the candidates
+        assertBuffer("sec", new TestBuffer("sec\t"));
+        assertBuffer("secret-", new TestBuffer("secret-\t"));
+        assertFalse(AttributedString.stripAnsi(out.toString()).contains("secret-host"));
+
+        // completion is unchanged for an unmasked read on the same reader
+        mask = null;
+        assertBuffer("secret-", new TestBuffer("sec\t"));
+        assertBuffer("secret-", new TestBuffer("secret-\t"));
+        assertTrue(AttributedString.stripAnsi(out.toString()).contains("secret-host"));
+    }
+
+    @Test
+    void testMaskedInputHasNoHistoryAutosuggestion() {
+        reader.getHistory().add("secret-host login");
+        reader.setAutosuggestion(SuggestionType.HISTORY);
+        mask = '*';
+        assertLine("sec", new TestBuffer("sec\n"), false);
+        // the suggestion must not be shown, and nothing may be left for the
+        // autosuggestion accept widgets to insert into the hidden line
+        assertFalse(out.toString().contains("ret-host login"));
+        assertEquals("", reader.getTailTip());
+
+        mask = null;
+        assertLine("sec", new TestBuffer("sec\n"), false);
+        assertTrue(out.toString().contains("ret-host login"));
     }
 
     @Test
