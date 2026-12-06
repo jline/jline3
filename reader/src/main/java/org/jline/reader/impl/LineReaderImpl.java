@@ -4492,7 +4492,13 @@ public class LineReaderImpl implements LineReader, Flushable {
         AttributedStringBuilder full = new AttributedStringBuilder().tabs(getTabWidth());
         full.append(prompt);
         full.append(tNewBuf);
-        if (doAutosuggestion && !isTerminalDumb() && searchTerm == null) {
+        if (maskingCallback != null) {
+            // Suggestions are derived from the real buffer, so showing them next to the masked
+            // text would disclose it (a history line or completion that starts with the typed
+            // secret). Clear the tail tip as well so the autosuggestion accept widgets have
+            // nothing to insert into the hidden line.
+            tailTip = "";
+        } else if (doAutosuggestion && !isTerminalDumb() && searchTerm == null) {
             String lastBinding = getLastBinding() != null ? getLastBinding() : "";
             if (autosuggestion == SuggestionType.HISTORY) {
                 AttributedStringBuilder sb = new AttributedStringBuilder();
@@ -4920,6 +4926,11 @@ public class LineReaderImpl implements LineReader, Flushable {
     protected boolean doComplete(CompletionType lst, boolean useMenu, boolean prefix, boolean forSuggestion) {
         // If completion is disabled, just bail out
         if (getBoolean(DISABLE_COMPLETION, false)) {
+            return true;
+        }
+        // Candidates are computed from the real buffer, so listing them, or inserting one,
+        // while a MaskingCallback hides that buffer would disclose the typed secret.
+        if (maskingCallback != null) {
             return true;
         }
         // Try to expand history first
