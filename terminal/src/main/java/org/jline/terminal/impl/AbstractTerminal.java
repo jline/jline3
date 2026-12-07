@@ -644,7 +644,7 @@ public abstract class AbstractTerminal implements TerminalExt {
                 if (sshReader == null) {
                     drainInput(reader(), drainTimeout, -1);
                 } else {
-                    sshReader.drainReplies(TerminalProbeReader.MODES, probeDeadline(drainTimeout));
+                    sshReader.drainReplies(probeDeadline(drainTimeout), TerminalProbeReader.MODES);
                 }
             }
         } finally {
@@ -663,7 +663,7 @@ public abstract class AbstractTerminal implements TerminalExt {
         writer().flush();
         // Terminal.app reports 1;95;0 in its DA2 response (see vim/vim#19852).
         try {
-            return "\033[>1;95;0c".equals(sshReader.readReply(TerminalProbeReader.DA2, probeDeadline(timeout)));
+            return "\033[>1;95;0c".equals(sshReader.readReply(probeDeadline(timeout), TerminalProbeReader.DA2));
         } catch (IOException ignored) {
             return false;
         }
@@ -674,13 +674,12 @@ public abstract class AbstractTerminal implements TerminalExt {
         StringBuilder response = new StringBuilder();
         try {
             String reply;
-            while ((reply = sshReader.readReply(TerminalProbeReader.MODES, deadline)) != null) {
-                if (reply.startsWith("\033[>")) {
-                    continue;
-                }
-                response.append(reply);
-                if (reply.endsWith("c")) {
-                    break;
+            while ((reply = sshReader.readReply(deadline, TerminalProbeReader.MODES)) != null) {
+                if (!reply.startsWith("\033[>")) {
+                    response.append(reply);
+                    if (reply.endsWith("c")) {
+                        break;
+                    }
                 }
             }
         } catch (IOException ignored) {
@@ -967,7 +966,7 @@ public abstract class AbstractTerminal implements TerminalExt {
                 if (sshReader == null) {
                     drainInput(reader(), drainTimeout, -1);
                 } else {
-                    sshReader.drainReplies(TerminalProbeReader.CURSOR, probeDeadline(drainTimeout));
+                    sshReader.drainReplies(probeDeadline(drainTimeout), TerminalProbeReader.CURSOR);
                 }
             } finally {
                 setAttributes(prev);
@@ -1089,15 +1088,7 @@ public abstract class AbstractTerminal implements TerminalExt {
      */
     private int readCprColumn(TerminalProbeReader sshReader, long timeout) throws IOException {
         if (sshReader != null) {
-            String reply = sshReader.readReply(TerminalProbeReader.CURSOR, probeDeadline(timeout));
-            if (reply == null) {
-                return -1;
-            }
-            try {
-                return Integer.parseInt(reply.substring(reply.indexOf(';') + 1, reply.length() - 1));
-            } catch (NumberFormatException ignored) {
-                return -1;
-            }
+            return parseCprColumn(sshReader.readReply(probeDeadline(timeout), TerminalProbeReader.CURSOR));
         }
         NonBlockingReader in = reader();
         // Use a single monotonic deadline so the spurious EOF a non-blocking
@@ -1121,6 +1112,17 @@ public abstract class AbstractTerminal implements TerminalExt {
             col = col * 10 + (c - '0');
         }
         return col;
+    }
+
+    private static int parseCprColumn(String reply) {
+        if (reply == null) {
+            return -1;
+        }
+        try {
+            return Integer.parseInt(reply.substring(reply.indexOf(';') + 1, reply.length() - 1));
+        } catch (NumberFormatException ignored) {
+            return -1;
+        }
     }
 
     /**

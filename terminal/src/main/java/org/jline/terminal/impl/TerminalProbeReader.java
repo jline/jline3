@@ -19,10 +19,14 @@ import org.jline.utils.NonBlockingReader;
 
 /** Separates solicited terminal replies from ordinary input on the same reader. */
 final class TerminalProbeReader extends NonBlockingReader {
-    static final Pattern DA2 = Pattern.compile("\033\\[>[0-9]+;[0-9]+;[0-9]+c");
-    static final Pattern MODES =
-            Pattern.compile("\033\\[(?:>[0-9]+;[0-9]+;[0-9]+c|\\??[0-9]+(?:;[0-9]+)*c|\\?[0-9]+u|\\?[0-9]+;[0-4]\\$y)");
-    static final Pattern CURSOR = Pattern.compile("\033\\[[0-9]+;[0-9]+R");
+    static final Pattern DA2 = Pattern.compile("\033\\[>\\d+;\\d+;\\d+c");
+    static final Pattern CURSOR = Pattern.compile("\033\\[\\d+;\\d+R");
+    static final Pattern[] MODES = {
+        DA2,
+        Pattern.compile("\033\\[\\??\\d+(?:;\\d+)*+c"),
+        Pattern.compile("\033\\[\\?\\d+u"),
+        Pattern.compile("\033\\[\\?\\d+;[0-4]\\$y")
+    };
     private static final int MAX_REPLY_LENGTH = 200;
 
     private final NonBlockingReader delegate;
@@ -32,9 +36,12 @@ final class TerminalProbeReader extends NonBlockingReader {
         this.delegate = delegate;
     }
 
-    String readReply(Pattern replies, long deadline) throws IOException {
+    String readReply(long deadline, Pattern... replies) throws IOException {
         StringBuilder candidate = new StringBuilder();
-        Matcher matcher = replies.matcher(candidate);
+        Matcher[] matchers = new Matcher[replies.length];
+        for (int i = 0; i < replies.length; i++) {
+            matchers[i] = replies[i].matcher(candidate);
+        }
         try {
             int c;
             while ((c = AbstractTerminal.readProbeChar(delegate, deadline)) >= 0) {
@@ -42,13 +49,16 @@ final class TerminalProbeReader extends NonBlockingReader {
                     preserve(candidate);
                 }
                 candidate.append((char) c);
-                matcher.reset(candidate);
-                if (matcher.matches()) {
-                    String reply = candidate.toString();
-                    candidate.setLength(0);
-                    return reply;
+                boolean needsMoreInput = false;
+                for (Matcher matcher : matchers) {
+                    if (matcher.reset(candidate).matches()) {
+                        String reply = candidate.toString();
+                        candidate.setLength(0);
+                        return reply;
+                    }
+                    needsMoreInput |= matcher.hitEnd();
                 }
-                if (!matcher.hitEnd() || candidate.length() == MAX_REPLY_LENGTH) {
+                if (!needsMoreInput || candidate.length() == MAX_REPLY_LENGTH) {
                     preserve(candidate);
                 }
             }
@@ -58,9 +68,9 @@ final class TerminalProbeReader extends NonBlockingReader {
         }
     }
 
-    void drainReplies(Pattern replies, long deadline) {
+    void drainReplies(long deadline, Pattern... replies) {
         try {
-            while (readReply(replies, deadline) != null) {
+            while (readReply(deadline, replies) != null) {
                 // Consume only complete replies while the terminal remains in probe mode.
             }
         } catch (IOException ignored) {
