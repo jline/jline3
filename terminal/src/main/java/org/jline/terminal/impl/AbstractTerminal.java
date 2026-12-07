@@ -658,26 +658,28 @@ public abstract class AbstractTerminal implements TerminalExt {
         }
     }
 
-    private boolean identifiesAsAppleTerminal(TerminalProbeReader sshReader, long timeout) {
+    private boolean identifiesAsAppleTerminal(TerminalProbeReader sshReader, long deadline) {
         writer().write("\033[>c");
         writer().flush();
-        // Terminal.app reports 1;95;0 in its DA2 response (see vim/vim#19852).
+        // Terminal.app reports terminal type 1 in its DA2 response (see vim/vim#19852).
+        // Match on terminal type only, ignoring firmware version.
         try {
-            return "\033[>1;95;0c".equals(sshReader.readReply(probeDeadline(timeout), TerminalProbeReader.DA2));
+            String da2 = sshReader.readReply(deadline, TerminalProbeReader.DA2);
+            return da2 != null && da2.matches("\\033\\[>1;\\d+;\\d+c");
         } catch (IOException ignored) {
             return false;
         }
     }
 
-    private String readSshModeResponses(TerminalProbeReader sshReader, long timeout) {
-        long deadline = probeDeadline(timeout);
+    private String readSshModeResponses(TerminalProbeReader sshReader, long deadline) {
         StringBuilder response = new StringBuilder();
         try {
             String reply;
             while ((reply = sshReader.readReply(deadline, TerminalProbeReader.MODES)) != null) {
                 if (!reply.startsWith("\033[>")) {
                     response.append(reply);
-                    if (reply.endsWith("c")) {
+                    // DA1 format: ESC [ ? ... c (at least ESC[?...c)
+                    if (reply.matches("\\033\\[\\?[^;]+(?:;\\d+)*c")) {
                         break;
                     }
                 }
@@ -712,7 +714,9 @@ public abstract class AbstractTerminal implements TerminalExt {
      */
     private boolean probeModes(TerminalProbeReader sshReader) {
         long timeout = getLongProperty(TerminalBuilder.PROP_PROBE_TIMEOUT, 200);
-        if (sshReader != null && identifiesAsAppleTerminal(sshReader, timeout)) {
+        // Compute deadline once to avoid cumulative timeout (DA2 check + batch read)
+        long deadline = probeDeadline(sshReader != null ? 2 * timeout : timeout);
+        if (sshReader != null && identifiesAsAppleTerminal(sshReader, deadline)) {
             markModesUnsupported();
             return false;
         }
@@ -728,7 +732,7 @@ public abstract class AbstractTerminal implements TerminalExt {
         writer().write(query.toString());
         writer().flush();
 
-        String response = sshReader == null ? readTerminalResponse() : readSshModeResponses(sshReader, timeout);
+        String response = sshReader == null ? readTerminalResponse() : readSshModeResponses(sshReader, deadline);
         if (response != null) {
             recordModeProbeResults(response);
         }
@@ -1118,8 +1122,12 @@ public abstract class AbstractTerminal implements TerminalExt {
         if (reply == null) {
             return -1;
         }
+        int semiIndex = reply.indexOf(';');
+        if (semiIndex < 0 || semiIndex >= reply.length() - 2) {
+            return -1;
+        }
         try {
-            return Integer.parseInt(reply.substring(reply.indexOf(';') + 1, reply.length() - 1));
+            return Integer.parseInt(reply.substring(semiIndex + 1, reply.length() - 1));
         } catch (NumberFormatException ignored) {
             return -1;
         }
