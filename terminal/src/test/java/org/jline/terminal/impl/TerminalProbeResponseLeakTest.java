@@ -15,10 +15,13 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.concurrent.TimeUnit;
 
+import org.jline.terminal.Terminal.Mode;
+import org.jline.terminal.spi.SystemStream;
 import org.jline.utils.NonBlockingReader;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -129,6 +132,81 @@ class TerminalProbeResponseLeakTest {
             assertTrue(masterOutput.toString(StandardCharsets.UTF_8).contains("\033[?2027$p"));
             // The whole reply was consumed, so nothing is left to leak.
             assertTrue(in.isExhausted());
+        }
+    }
+
+    @Test
+    void appleTerminalOverSshDoesNotDisplayProbeCharacters() throws Exception {
+        AppleTerminalOutput masterOutput = new AppleTerminalOutput();
+        try (LineDisciplineTerminal terminal = appleTerminalOverSsh(masterOutput)) {
+            assertFalse(terminal.isModeSupported(Mode.GRAPHEME_CLUSTER));
+
+            String input = "print";
+            terminal.processInputBytes(input.getBytes(StandardCharsets.UTF_8));
+            for (int i = 0; i < input.length(); i++) {
+                assertEquals(input.charAt(i), terminal.reader().read(100));
+            }
+            assertEquals(NonBlockingReader.READ_EXPIRED, terminal.reader().read(10));
+            assertEquals(input, masterOutput.displayed());
+        }
+    }
+
+    @Test
+    void appleTerminalOverSshPreservesInputQueuedAfterDa2() throws Exception {
+        AppleTerminalOutput masterOutput = new AppleTerminalOutput();
+        masterOutput.inputAfterDa2 = "p";
+        try (LineDisciplineTerminal terminal = appleTerminalOverSsh(masterOutput)) {
+            assertFalse(terminal.isModeSupported(Mode.GRAPHEME_CLUSTER));
+
+            assertEquals('p', terminal.reader().read(100));
+            assertEquals(NonBlockingReader.READ_EXPIRED, terminal.reader().read(10));
+            assertEquals("", masterOutput.displayed());
+        }
+    }
+
+    private static LineDisciplineTerminal appleTerminalOverSsh(AppleTerminalOutput masterOutput) throws IOException {
+        LineDisciplineTerminal terminal =
+                new LineDisciplineTerminal("test", "xterm-256color", masterOutput, StandardCharsets.UTF_8) {
+                    @Override
+                    public SystemStream getSystemStream() {
+                        return SystemStream.Output;
+                    }
+                };
+        masterOutput.terminal = terminal;
+        terminal.setEnv(name -> "SSH_TTY".equals(name) ? "/dev/pts/1" : null);
+        return terminal;
+    }
+
+    private static final class AppleTerminalOutput extends ByteArrayOutputStream {
+        private LineDisciplineTerminal terminal;
+        private String inputAfterDa2 = "";
+        private int repliedThrough;
+
+        @Override
+        public void flush() throws IOException {
+            String output = toString(StandardCharsets.UTF_8);
+            String pending = output.substring(repliedThrough);
+            repliedThrough = output.length();
+            if (pending.contains("\033[>c")) {
+                reply("\033[>1;95;0c" + inputAfterDa2);
+            }
+            if (pending.contains("\033[c")) {
+                reply("\033[?1;2c");
+            }
+        }
+
+        private void reply(String response) throws IOException {
+            terminal.slaveInputPipe.write(response.getBytes(StandardCharsets.UTF_8));
+            terminal.slaveInputPipe.flush();
+        }
+
+        String displayed() {
+            // Terminal.app consumes the supported sequences and renders the final byte of DECRQM.
+            return toString(StandardCharsets.UTF_8)
+                    .replace("\033[>c", "")
+                    .replace("\033[c", "")
+                    .replace("\033[?u", "")
+                    .replaceAll("\033\\[\\?\\d+\\$p", "p");
         }
     }
 }

@@ -512,8 +512,9 @@ public abstract class AbstractTerminal implements TerminalExt {
      * The combined response is parsed once, populating
      * {@link #modeProbeResults}. Subsequent calls are no-ops.</p>
      *
-     * <p>macOS Terminal.app is explicitly skipped because its CSI parser
-     * does not handle the {@code $} intermediate byte and leaks the
+     * <p>macOS Terminal.app is identified via {@code TERM_PROGRAM} or, for an SSH system
+     * terminal, its secondary device attributes (DA2). The batch probe is skipped
+     * because its CSI parser does not handle the {@code $} intermediate byte and leaks the
      * final {@code p} as visible text. All modes are marked
      * {@link ProbeResult#NOT_SUPPORTED} so mode-specific fallbacks (e.g.
      * the cursor position probe for grapheme clusters) can still run.</p>
@@ -545,16 +546,15 @@ public abstract class AbstractTerminal implements TerminalExt {
                     return; // map stays empty → all modes default to NO_RESPONSE
                 }
 
-                // Terminal.app's CSI parser does not handle intermediate bytes correctly
-                // and leaks the final byte 'p' of the DECRQM sequence as visible text.
-                // Mark all modes NOT_SUPPORTED (not NO_RESPONSE) so fallbacks can run.
                 String termProgram = getenv("TERM_PROGRAM");
                 if ("Apple_Terminal".equals(termProgram)) {
-                    for (Mode m : Mode.values()) {
-                        modeProbeResults.put(m, ProbeResult.NOT_SUPPORTED);
-                    }
+                    markModesUnsupported();
                     return;
                 }
+                // SSH does not normally forward TERM_PROGRAM to the system terminal.
+                boolean checkAppleTerminal = (termProgram == null || termProgram.isEmpty())
+                        && getSystemStream() != null
+                        && getenv("SSH_TTY") != null;
 
                 long probeTimeout = getLongProperty(TerminalBuilder.PROP_PROBE_TIMEOUT, 200);
                 long drainTimeout = getLongProperty(TerminalBuilder.PROP_DRAIN_TIMEOUT, 25);
@@ -569,14 +569,17 @@ public abstract class AbstractTerminal implements TerminalExt {
                 if (hasPollSupport()) {
                     // poll(2) guarantees that read timeouts are enforced even on
                     // PTY fds, so we can probe synchronously without a daemon thread.
+                    boolean batchSent = true;
                     try {
-                        probeModes();
+                        batchSent = probeModes(checkAppleTerminal);
                     } finally {
-                        drainInput(reader(), drainTimeout, -1);
+                        if (batchSent) {
+                            drainInput(reader(), drainTimeout, -1);
+                        }
                         setAttributes(prev);
                     }
                 } else {
-                    probeWithDaemonThread(prev, probeTimeout, drainTimeout);
+                    probeWithDaemonThread(prev, probeTimeout, drainTimeout, checkAppleTerminal);
                 }
             } finally {
                 modesProbed = true;
@@ -589,19 +592,26 @@ public abstract class AbstractTerminal implements TerminalExt {
      * without poll(2) support where native read() may block despite VMIN=0/VTIME=0
      * (see <a href="https://github.com/jline/jline3/issues/2209">#2209</a>).
      */
-    private void probeWithDaemonThread(Attributes prev, long probeTimeout, long drainTimeout) {
+    private void probeWithDaemonThread(
+            Attributes prev, long probeTimeout, long drainTimeout, boolean checkAppleTerminal) {
         long hardDeadline = saturatingAdd(probeTimeout, drainTimeout, 500);
+        if (checkAppleTerminal) {
+            hardDeadline = saturatingAdd(hardDeadline, probeTimeout, 0);
+        }
         AtomicBoolean probeCompleted = new AtomicBoolean(false);
         Thread probeThread = new Thread(
                 () -> {
+                    boolean batchSent = false;
                     try {
-                        probeModes();
+                        batchSent = probeModes(checkAppleTerminal);
                         if (!Thread.currentThread().isInterrupted()) {
                             probeCompleted.set(true);
                         }
                     } finally {
                         if (probeCompleted.get()) {
-                            drainInput(reader(), drainTimeout, -1);
+                            if (batchSent) {
+                                drainInput(reader(), drainTimeout, -1);
+                            }
                             setAttributes(prev);
                         }
                     }
@@ -625,6 +635,19 @@ public abstract class AbstractTerminal implements TerminalExt {
         }
     }
 
+    private void markModesUnsupported() {
+        for (Mode mode : Mode.values()) {
+            modeProbeResults.put(mode, ProbeResult.NOT_SUPPORTED);
+        }
+    }
+
+    private boolean identifiesAsAppleTerminal() {
+        writer().write("\033[>c");
+        writer().flush();
+        // Terminal.app reports 1;95;0 in its DA2 response (see vim/vim#19852).
+        return "\033[>1;95;0c".equals(readTerminalResponse());
+    }
+
     /**
      * Sends a batch query for all {@link Mode} values, terminated by a
      * DA1 sentinel.
@@ -640,8 +663,14 @@ public abstract class AbstractTerminal implements TerminalExt {
      * fence: if we receive the DA1 response without any preceding DECRPM,
      * the terminal does not support DECRQM and all modes are marked
      * {@link ProbeResult#NOT_SUPPORTED}.</p>
+     *
+     * @return whether a batch was sent and its remaining replies should be drained
      */
-    private void probeModes() {
+    private boolean probeModes(boolean checkAppleTerminal) {
+        if (checkAppleTerminal && identifiesAsAppleTerminal()) {
+            markModesUnsupported();
+            return false;
+        }
         // Build batch query: Kitty keyboard + all DECRQM + DA1 sentinel
         StringBuilder query = new StringBuilder();
         query.append(CSI_DEC).append("u"); // Kitty keyboard query
@@ -657,7 +686,7 @@ public abstract class AbstractTerminal implements TerminalExt {
         String response = readTerminalResponse();
         if (response == null) {
             // Terminal did not respond at all
-            return;
+            return true;
         }
 
         // Parse responses for each mode
@@ -675,6 +704,7 @@ public abstract class AbstractTerminal implements TerminalExt {
                 modeProbeResults.put(m, parseDecrpm(response, m.mode()));
             }
         }
+        return true;
     }
 
     /**
@@ -1087,7 +1117,7 @@ public abstract class AbstractTerminal implements TerminalExt {
             while ((c = readProbeChar(in, deadlineNanos)) >= 0) {
                 response.append((char) c);
 
-                // Complete DA1 response: ESC[?...c or ESC[...c
+                // Complete device attributes response: ESC[?...c, ESC[>...c, or ESC[...c
                 String responseStr = response.toString();
                 if (responseStr.contains("\033[") && responseStr.endsWith("c")) {
                     return responseStr;
