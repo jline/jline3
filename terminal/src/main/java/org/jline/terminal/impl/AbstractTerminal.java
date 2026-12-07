@@ -684,12 +684,13 @@ public abstract class AbstractTerminal implements TerminalExt {
         writer().flush();
 
         String response = readTerminalResponse();
-        if (response == null) {
-            // Terminal did not respond at all
-            return true;
+        if (response != null) {
+            recordModeProbeResults(response);
         }
+        return true;
+    }
 
-        // Parse responses for each mode
+    private void recordModeProbeResults(String response) {
         for (Mode m : Mode.values()) {
             if (m == Mode.SIXEL) {
                 // DA1 attribute 4 indicates Sixel support
@@ -704,7 +705,6 @@ public abstract class AbstractTerminal implements TerminalExt {
                 modeProbeResults.put(m, parseDecrpm(response, m.mode()));
             }
         }
-        return true;
     }
 
     /**
