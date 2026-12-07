@@ -122,7 +122,7 @@ public abstract class AbstractUnixSysTerminal extends AbstractTerminal {
             throw new IllegalArgumentException("Invalid system stream for output: " + systemStream);
         }
         this.output = new FastBufferedOutputStream(new NonCloseableOutputStream(new FileOutputStream(outFd)));
-        this.reader = NonBlocking.nonBlocking(getName(), input, inputEncoding());
+        this.reader = new TerminalProbeReader(NonBlocking.nonBlocking(getName(), input, inputEncoding()));
         this.writer = new PrintWriter(new OutputStreamWriter(output, outputEncoding()));
 
         parseInfoCmp();

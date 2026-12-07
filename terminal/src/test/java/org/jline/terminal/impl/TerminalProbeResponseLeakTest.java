@@ -10,6 +10,8 @@ package org.jline.terminal.impl;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -156,20 +158,27 @@ class TerminalProbeResponseLeakTest {
         AppleTerminalOutput masterOutput = new AppleTerminalOutput();
         masterOutput.inputAfterDa2 = "p";
         try (LineDisciplineTerminal terminal = appleTerminalOverSsh(masterOutput)) {
-            assertFalse(terminal.isModeSupported(Mode.GRAPHEME_CLUSTER));
+            assertTrue(terminal.supportsGraphemeClusterMode());
 
             assertEquals('p', terminal.reader().read(100));
             assertEquals(NonBlockingReader.READ_EXPIRED, terminal.reader().read(10));
-            assertEquals("", masterOutput.displayed());
+            assertFalse(masterOutput.toString(StandardCharsets.UTF_8).contains("$p"));
         }
     }
 
     private static LineDisciplineTerminal appleTerminalOverSsh(AppleTerminalOutput masterOutput) throws IOException {
         LineDisciplineTerminal terminal =
                 new LineDisciplineTerminal("test", "xterm-256color", masterOutput, StandardCharsets.UTF_8) {
+                    private final NonBlockingReader probeReader = new TerminalProbeReader(super.reader());
+
                     @Override
                     public SystemStream getSystemStream() {
                         return SystemStream.Output;
+                    }
+
+                    @Override
+                    public NonBlockingReader reader() {
+                        return probeReader;
                     }
                 };
         masterOutput.terminal = terminal;
@@ -177,10 +186,80 @@ class TerminalProbeResponseLeakTest {
         return terminal;
     }
 
+    @Test
+    void preservesTypingWhenDa2IsUnanswered() throws Exception {
+        try (SshProbeTerminal terminal = new SshProbeTerminal("print", "\033[?2027;1$y\033[?64c")) {
+            assertTrue(terminal.isModeSupported(Mode.GRAPHEME_CLUSTER));
+            assertEquals('p', terminal.reader().peek(100));
+            char[] input = new char[5];
+            assertEquals(input.length, terminal.reader().readBuffered(input, 100));
+            assertEquals("print", new String(input));
+            assertEquals(NonBlockingReader.READ_EXPIRED, terminal.reader().read(10));
+        }
+    }
+
+    @Test
+    void waitsForDa1AfterALateDa2Reply() throws Exception {
+        String batchReplies = "\033[>0;400;0c\033[?2027;1$y\033[?64;4c";
+        try (SshProbeTerminal terminal = new SshProbeTerminal("", batchReplies)) {
+            assertTrue(terminal.isModeSupported(Mode.GRAPHEME_CLUSTER));
+            assertTrue(terminal.isModeSupported(Mode.SIXEL));
+            assertEquals(NonBlockingReader.READ_EXPIRED, terminal.reader().read(10));
+        }
+    }
+
+    private static final class SshProbeTerminal extends LineDisciplineTerminal {
+        private final NonBlockingReader probeReader = new TerminalProbeReader(super.reader());
+        private final PrintWriter probeWriter;
+
+        SshProbeTerminal(String firstReply, String batchReplies) throws IOException {
+            super("test", "xterm-256color", new ByteArrayOutputStream(), StandardCharsets.UTF_8);
+            setEnv(name -> "SSH_TTY".equals(name) ? "/dev/pts/1" : null);
+            probeWriter = new PrintWriter(new StringWriter() {
+                @Override
+                public void flush() {
+                    String query = toString();
+                    getBuffer().setLength(0);
+                    try {
+                        if (query.contains("\033[>c")) {
+                            inject(firstReply);
+                        }
+                        if (query.contains("\033[c")) {
+                            inject(batchReplies);
+                        }
+                    } catch (IOException e) {
+                        throw new AssertionError(e);
+                    }
+                }
+            });
+        }
+
+        private void inject(String input) throws IOException {
+            slaveInputPipe.write(input.getBytes(StandardCharsets.UTF_8));
+            slaveInputPipe.flush();
+        }
+
+        @Override
+        public SystemStream getSystemStream() {
+            return SystemStream.Output;
+        }
+
+        @Override
+        public NonBlockingReader reader() {
+            return probeReader;
+        }
+
+        @Override
+        public PrintWriter writer() {
+            return probeWriter;
+        }
+    }
+
     private static final class AppleTerminalOutput extends ByteArrayOutputStream {
         private LineDisciplineTerminal terminal;
         private String inputAfterDa2 = "";
         private int repliedThrough;
+        private int cursorQueries;
 
         @Override
         public void flush() throws IOException {
@@ -192,6 +271,9 @@ class TerminalProbeResponseLeakTest {
             }
             if (pending.contains("\033[c")) {
                 reply("\033[?1;2c");
+            }
+            if (pending.contains("\033[6n")) {
+                reply(cursorQueries++ == 0 ? "\033[1;1R" : "\033[1;3R");
             }
         }
 

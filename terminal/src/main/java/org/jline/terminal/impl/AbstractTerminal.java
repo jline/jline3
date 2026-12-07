@@ -551,10 +551,7 @@ public abstract class AbstractTerminal implements TerminalExt {
                     markModesUnsupported();
                     return;
                 }
-                // SSH does not normally forward TERM_PROGRAM to the system terminal.
-                boolean checkAppleTerminal = (termProgram == null || termProgram.isEmpty())
-                        && getSystemStream() != null
-                        && getenv("SSH_TTY") != null;
+                TerminalProbeReader sshReader = sshProbeReader(termProgram);
 
                 long probeTimeout = getLongProperty(TerminalBuilder.PROP_PROBE_TIMEOUT, 200);
                 long drainTimeout = getLongProperty(TerminalBuilder.PROP_DRAIN_TIMEOUT, 25);
@@ -571,20 +568,28 @@ public abstract class AbstractTerminal implements TerminalExt {
                     // PTY fds, so we can probe synchronously without a daemon thread.
                     boolean batchSent = true;
                     try {
-                        batchSent = probeModes(checkAppleTerminal);
+                        batchSent = probeModes(sshReader);
                     } finally {
-                        if (batchSent) {
-                            drainInput(reader(), drainTimeout, -1);
-                        }
-                        setAttributes(prev);
+                        finishModeProbe(prev, drainTimeout, sshReader, batchSent);
                     }
                 } else {
-                    probeWithDaemonThread(prev, probeTimeout, drainTimeout, checkAppleTerminal);
+                    probeWithDaemonThread(prev, probeTimeout, drainTimeout, sshReader);
                 }
             } finally {
                 modesProbed = true;
             }
         }
+    }
+
+    private TerminalProbeReader sshProbeReader(String termProgram) {
+        // SSH does not normally forward TERM_PROGRAM to the system terminal.
+        if ((termProgram == null || termProgram.isEmpty()) && getSystemStream() != null && getenv("SSH_TTY") != null) {
+            NonBlockingReader input = reader();
+            if (input instanceof TerminalProbeReader) {
+                return (TerminalProbeReader) input;
+            }
+        }
+        return null;
     }
 
     /**
@@ -593,9 +598,9 @@ public abstract class AbstractTerminal implements TerminalExt {
      * (see <a href="https://github.com/jline/jline3/issues/2209">#2209</a>).
      */
     private void probeWithDaemonThread(
-            Attributes prev, long probeTimeout, long drainTimeout, boolean checkAppleTerminal) {
+            Attributes prev, long probeTimeout, long drainTimeout, TerminalProbeReader sshReader) {
         long hardDeadline = saturatingAdd(probeTimeout, drainTimeout, 500);
-        if (checkAppleTerminal) {
+        if (sshReader != null) {
             hardDeadline = saturatingAdd(hardDeadline, probeTimeout, 0);
         }
         AtomicBoolean probeCompleted = new AtomicBoolean(false);
@@ -603,16 +608,13 @@ public abstract class AbstractTerminal implements TerminalExt {
                 () -> {
                     boolean batchSent = false;
                     try {
-                        batchSent = probeModes(checkAppleTerminal);
+                        batchSent = probeModes(sshReader);
                         if (!Thread.currentThread().isInterrupted()) {
                             probeCompleted.set(true);
                         }
                     } finally {
                         if (probeCompleted.get()) {
-                            if (batchSent) {
-                                drainInput(reader(), drainTimeout, -1);
-                            }
-                            setAttributes(prev);
+                            finishModeProbe(prev, drainTimeout, sshReader, batchSent);
                         }
                     }
                 },
@@ -635,17 +637,60 @@ public abstract class AbstractTerminal implements TerminalExt {
         }
     }
 
+    private void finishModeProbe(
+            Attributes previous, long drainTimeout, TerminalProbeReader sshReader, boolean batchSent) {
+        try {
+            if (batchSent) {
+                if (sshReader == null) {
+                    drainInput(reader(), drainTimeout, -1);
+                } else {
+                    sshReader.drainReplies(TerminalProbeReader.MODES, probeDeadline(drainTimeout));
+                }
+            }
+        } finally {
+            setAttributes(previous);
+        }
+    }
+
     private void markModesUnsupported() {
         for (Mode mode : Mode.values()) {
             modeProbeResults.put(mode, ProbeResult.NOT_SUPPORTED);
         }
     }
 
-    private boolean identifiesAsAppleTerminal() {
+    private boolean identifiesAsAppleTerminal(TerminalProbeReader sshReader, long timeout) {
         writer().write("\033[>c");
         writer().flush();
         // Terminal.app reports 1;95;0 in its DA2 response (see vim/vim#19852).
-        return "\033[>1;95;0c".equals(readTerminalResponse());
+        try {
+            return "\033[>1;95;0c".equals(sshReader.readReply(TerminalProbeReader.DA2, probeDeadline(timeout)));
+        } catch (IOException ignored) {
+            return false;
+        }
+    }
+
+    private String readSshModeResponses(TerminalProbeReader sshReader, long timeout) {
+        long deadline = probeDeadline(timeout);
+        StringBuilder response = new StringBuilder();
+        try {
+            String reply;
+            while ((reply = sshReader.readReply(TerminalProbeReader.MODES, deadline)) != null) {
+                if (reply.startsWith("\033[>")) {
+                    continue;
+                }
+                response.append(reply);
+                if (reply.endsWith("c")) {
+                    break;
+                }
+            }
+        } catch (IOException ignored) {
+            // Preserve complete replies collected before the stream closed.
+        }
+        return response.length() > 0 ? response.toString() : null;
+    }
+
+    private static long probeDeadline(long timeout) {
+        return Timeout.saturatingAddNanos(System.nanoTime(), TimeUnit.MILLISECONDS.toNanos(timeout));
     }
 
     /**
@@ -666,8 +711,9 @@ public abstract class AbstractTerminal implements TerminalExt {
      *
      * @return whether a batch was sent and its remaining replies should be drained
      */
-    private boolean probeModes(boolean checkAppleTerminal) {
-        if (checkAppleTerminal && identifiesAsAppleTerminal()) {
+    private boolean probeModes(TerminalProbeReader sshReader) {
+        long timeout = getLongProperty(TerminalBuilder.PROP_PROBE_TIMEOUT, 200);
+        if (sshReader != null && identifiesAsAppleTerminal(sshReader, timeout)) {
             markModesUnsupported();
             return false;
         }
@@ -683,7 +729,7 @@ public abstract class AbstractTerminal implements TerminalExt {
         writer().write(query.toString());
         writer().flush();
 
-        String response = readTerminalResponse();
+        String response = sshReader == null ? readTerminalResponse() : readSshModeResponses(sshReader, timeout);
         if (response != null) {
             recordModeProbeResults(response);
         }
@@ -874,7 +920,7 @@ public abstract class AbstractTerminal implements TerminalExt {
      *
      * <p>Uses the batch DEC mode probe to check for mode 2027. If the
      * terminal responds but does not support mode 2027, falls back to a
-     * cursor position probe ({@link #probeCursorPosition()}): writes test
+     * cursor position probe ({@link #probeCursorPosition(TerminalProbeReader)}): writes test
      * emoji (a flag and a ZWJ sequence) and measures cursor displacement via
      * DSR/CPR. If the cursor advances by exactly 2 columns, the terminal
      * natively groups that emoji category as a single cluster.</p>
@@ -912,12 +958,20 @@ public abstract class AbstractTerminal implements TerminalExt {
         probeAttrs.setControlChar(ControlChar.VMIN, 0);
         probeAttrs.setControlChar(ControlChar.VTIME, 0);
         setAttributes(probeAttrs);
+        TerminalProbeReader sshReader = sshProbeReader(getenv("TERM_PROGRAM"));
         try {
-            return probeCursorPosition();
+            return probeCursorPosition(sshReader);
         } finally {
-            long drainTimeout = getLongProperty(TerminalBuilder.PROP_DRAIN_TIMEOUT, 25);
-            drainInput(reader(), drainTimeout, -1);
-            setAttributes(prev);
+            try {
+                long drainTimeout = getLongProperty(TerminalBuilder.PROP_DRAIN_TIMEOUT, 25);
+                if (sshReader == null) {
+                    drainInput(reader(), drainTimeout, -1);
+                } else {
+                    sshReader.drainReplies(TerminalProbeReader.CURSOR, probeDeadline(drainTimeout));
+                }
+            } finally {
+                setAttributes(prev);
+            }
         }
     }
 
@@ -939,7 +993,7 @@ public abstract class AbstractTerminal implements TerminalExt {
      *
      * @return {@code true} if the terminal groups the test emoji
      */
-    private boolean probeCursorPosition() {
+    private boolean probeCursorPosition(TerminalProbeReader sshReader) {
         // Need u6 (CPR response pattern), u7 (DSR query), and save/restore cursor
         if (getStringCapability(Capability.user6) == null
                 || getStringCapability(Capability.user7) == null
@@ -961,15 +1015,15 @@ public abstract class AbstractTerminal implements TerminalExt {
             // rather than relying on the cursor starting at column 1
             puts(Capability.user7);
             writer().flush();
-            int startCol = readCprColumn(timeout);
+            int startCol = readCprColumn(sshReader, timeout);
             if (startCol < 0) {
                 return false;
             }
 
             // --- Flag probe ---
-            int flagCol = probeEmojiWidth(flagEmoji, startCol, timeout);
+            int flagCol = probeEmojiWidth(flagEmoji, startCol, sshReader, timeout);
             // --- ZWJ probe ---
-            int zwjCol = probeEmojiWidth(zwjEmoji, startCol, timeout);
+            int zwjCol = probeEmojiWidth(zwjEmoji, startCol, sshReader, timeout);
 
             // Grouped emoji → 2-column displacement; ungrouped → 4
             groupsRegionalIndicators = (flagCol - startCol == 2);
@@ -999,14 +1053,15 @@ public abstract class AbstractTerminal implements TerminalExt {
      * Writes a single emoji to the terminal, queries cursor position via
      * DSR/CPR, then cleans up. Returns the 1-based column value.
      */
-    private int probeEmojiWidth(String emoji, int startCol, long timeout) throws IOException {
+    private int probeEmojiWidth(String emoji, int startCol, TerminalProbeReader sshReader, long timeout)
+            throws IOException {
         PrintWriter out = writer();
         puts(Capability.save_cursor);
         out.write(emoji);
         puts(Capability.user7); // DSR — request cursor position
         out.flush();
 
-        int col = readCprColumn(timeout);
+        int col = readCprColumn(sshReader, timeout);
 
         // Erase the probe glyphs: rewind, overwrite the occupied cells with
         // spaces, then rewind again to leave the cursor in the original saved position.
@@ -1032,7 +1087,18 @@ public abstract class AbstractTerminal implements TerminalExt {
      * 1-based column value, or {@code -1} if the response could not be
      * parsed.</p>
      */
-    private int readCprColumn(long timeout) throws IOException {
+    private int readCprColumn(TerminalProbeReader sshReader, long timeout) throws IOException {
+        if (sshReader != null) {
+            String reply = sshReader.readReply(TerminalProbeReader.CURSOR, probeDeadline(timeout));
+            if (reply == null) {
+                return -1;
+            }
+            try {
+                return Integer.parseInt(reply.substring(reply.indexOf(';') + 1, reply.length() - 1));
+            } catch (NumberFormatException ignored) {
+                return -1;
+            }
+        }
         NonBlockingReader in = reader();
         // Use a single monotonic deadline so the spurious EOF a non-blocking
         // slave-tty read produces while the CPR reply is in flight does not abort
@@ -1117,7 +1183,7 @@ public abstract class AbstractTerminal implements TerminalExt {
             while ((c = readProbeChar(in, deadlineNanos)) >= 0) {
                 response.append((char) c);
 
-                // Complete device attributes response: ESC[?...c, ESC[>...c, or ESC[...c
+                // Complete DA1 response: ESC[?...c or ESC[...c
                 String responseStr = response.toString();
                 if (responseStr.contains("\033[") && responseStr.endsWith("c")) {
                     return responseStr;
