@@ -31,13 +31,15 @@ final class TerminalProbeReader extends NonBlockingReader {
 
     private final NonBlockingReader delegate;
     private final Deque<Character> pending = new ArrayDeque<>();
+    private final StringBuilder incompleteCandidate = new StringBuilder();
 
     TerminalProbeReader(NonBlockingReader delegate) {
         this.delegate = delegate;
     }
 
     String readReply(long deadline, Pattern... replies) throws IOException {
-        StringBuilder candidate = new StringBuilder();
+        StringBuilder candidate = new StringBuilder(incompleteCandidate);
+        incompleteCandidate.setLength(0);
         Matcher[] matchers = new Matcher[replies.length];
         for (int i = 0; i < replies.length; i++) {
             matchers[i] = replies[i].matcher(candidate);
@@ -64,7 +66,7 @@ final class TerminalProbeReader extends NonBlockingReader {
             }
             return null;
         } finally {
-            preserve(candidate);
+            incompleteCandidate.append(candidate);
         }
     }
 
@@ -75,6 +77,8 @@ final class TerminalProbeReader extends NonBlockingReader {
             }
         } catch (IOException ignored) {
             // Best-effort drain; errors are expected when the stream is closed.
+        } finally {
+            preserve(incompleteCandidate);
         }
     }
 

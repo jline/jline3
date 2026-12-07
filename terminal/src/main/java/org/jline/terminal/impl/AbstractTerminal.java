@@ -661,11 +661,11 @@ public abstract class AbstractTerminal implements TerminalExt {
     private boolean identifiesAsAppleTerminal(TerminalProbeReader sshReader, long deadline) {
         writer().write("\033[>c");
         writer().flush();
-        // Terminal.app reports terminal type 1 in its DA2 response (see vim/vim#19852).
-        // Match on terminal type only, ignoring firmware version.
+        // Terminal.app reports 1;95;0 in its DA2 response (see vim/vim#19852).
+        // Match the full signature to avoid misidentifying other VT220-compatible terminals.
         try {
             String da2 = sshReader.readReply(deadline, TerminalProbeReader.DA2);
-            return da2 != null && da2.matches("\\033\\[>1;\\d+;\\d+c");
+            return "\033[>1;95;0c".equals(da2);
         } catch (IOException ignored) {
             return false;
         }
@@ -714,12 +714,12 @@ public abstract class AbstractTerminal implements TerminalExt {
      */
     private boolean probeModes(TerminalProbeReader sshReader) {
         long timeout = getLongProperty(TerminalBuilder.PROP_PROBE_TIMEOUT, 200);
-        // Compute deadline once to avoid cumulative timeout (DA2 check + batch read)
-        long deadline = probeDeadline(sshReader != null ? 2 * timeout : timeout);
-        if (sshReader != null && identifiesAsAppleTerminal(sshReader, deadline)) {
+        if (sshReader != null && identifiesAsAppleTerminal(sshReader, probeDeadline(timeout))) {
             markModesUnsupported();
             return false;
         }
+        // Compute deadline for batch read, allowing 2x timeout for SSH terminals
+        long deadline = probeDeadline(sshReader != null ? 2 * timeout : timeout);
         // Build batch query: Kitty keyboard + all DECRQM + DA1 sentinel
         StringBuilder query = new StringBuilder();
         query.append(CSI_DEC).append("u"); // Kitty keyboard query
