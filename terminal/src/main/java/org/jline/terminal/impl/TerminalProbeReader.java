@@ -17,16 +17,25 @@ import java.util.regex.Pattern;
 
 import org.jline.utils.NonBlockingReader;
 
-/** Separates solicited terminal replies from ordinary input on the same reader. */
+/**
+ * Separates solicited terminal replies from ordinary input on the same reader.
+ *
+ * <p>Probe reads must be made sequentially by a single probing thread; ordinary
+ * input reads may happen concurrently because they only touch the synchronized
+ * pending queue.</p>
+ */
 final class TerminalProbeReader extends NonBlockingReader {
     static final Pattern DA2 = Pattern.compile("\033\\[>\\d+;\\d+;\\d+c");
     static final Pattern CURSOR = Pattern.compile("\033\\[\\d+;\\d+R");
+    static final Pattern DA1 = Pattern.compile("\033\\[\\??\\d+(?:;\\d+)*+c");
     static final Pattern[] MODES = {
-        DA2,
-        Pattern.compile("\033\\[\\??\\d+(?:;\\d+)*+c"),
-        Pattern.compile("\033\\[\\?\\d+u"),
-        Pattern.compile("\033\\[\\?\\d+;[0-4]\\$y")
+        DA2, DA1, Pattern.compile("\033\\[\\?\\d+u"), Pattern.compile("\033\\[\\?\\d+;[0-4]\\$y")
     };
+
+    static boolean isDa1(String reply) {
+        return reply != null && DA1.matcher(reply).matches();
+    }
+
     private static final int MAX_REPLY_LENGTH = 200;
 
     private final NonBlockingReader delegate;

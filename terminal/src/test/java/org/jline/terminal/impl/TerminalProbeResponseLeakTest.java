@@ -255,6 +255,90 @@ class TerminalProbeResponseLeakTest {
         }
     }
 
+    @Test
+    void timedOutCprDoesNotLeakIntoNextEmojiMeasurement() throws Exception {
+        try (PartialCprTerminal terminal = new PartialCprTerminal()) {
+            // The flag CPR times out mid-reply, leaving "ESC[1;" in the probe
+            // reader. Before the fix the ZWJ measurement completed it with the
+            // next "3R", producing a bogus 2-column displacement and falsely
+            // reporting ZWJ grouping.
+            assertFalse(terminal.supportsGraphemeClusterMode());
+        }
+    }
+
+    private static final class PartialCprTerminal extends LineDisciplineTerminal {
+        private final NonBlockingReader probeReader = new TerminalProbeReader(super.reader());
+        private final PrintWriter probeWriter;
+        private int dsrQueries;
+
+        PartialCprTerminal() throws IOException {
+            super("test", "xterm-256color", new ByteArrayOutputStream(), StandardCharsets.UTF_8);
+            setEnv(name -> "SSH_TTY".equals(name) ? "/dev/pts/1" : null);
+            probeWriter = new PrintWriter(new StringWriter() {
+                @Override
+                public void flush() {
+                    String query = toString();
+                    getBuffer().setLength(0);
+                    try {
+                        if (query.contains("\033[>c")) {
+                            inject("\033[>0;400;0c");
+                        }
+                        if (query.contains("\033[c")) {
+                            inject("\033[?1;2c");
+                        }
+                        int count = 0;
+                        int index = query.indexOf("\033[6n");
+                        while (index >= 0) {
+                            count++;
+                            index = query.indexOf("\033[6n", index + 1);
+                        }
+                        for (int i = 0; i < count; i++) {
+                            dsrQueries++;
+                            if (dsrQueries == 1) {
+                                inject("\033[1;1R");
+                            } else if (dsrQueries == 2) {
+                                inject("\033[1;");
+                            } else {
+                                inject("3R");
+                            }
+                        }
+                    } catch (IOException e) {
+                        throw new AssertionError(e);
+                    }
+                }
+            });
+        }
+
+        private void inject(String input) throws IOException {
+            slaveInputPipe.write(input.getBytes(StandardCharsets.UTF_8));
+            slaveInputPipe.flush();
+        }
+
+        @Override
+        public SystemStream getSystemStream() {
+            return SystemStream.Output;
+        }
+
+        @Override
+        public NonBlockingReader reader() {
+            return probeReader;
+        }
+
+        @Override
+        public PrintWriter writer() {
+            return probeWriter;
+        }
+    }
+
+    @Test
+    void da1ClassificationAcceptsBothPrivateAndStandardReplies() {
+        assertTrue(TerminalProbeReader.isDa1("\033[?1;2c"));
+        assertTrue(TerminalProbeReader.isDa1("\033[64;4c"));
+        assertFalse(TerminalProbeReader.isDa1("\033[>1;95;0c"));
+        assertFalse(TerminalProbeReader.isDa1("\033[?2027;1$y"));
+        assertFalse(TerminalProbeReader.isDa1(null));
+    }
+
     private static final class AppleTerminalOutput extends ByteArrayOutputStream {
         private LineDisciplineTerminal terminal;
         private String inputAfterDa2 = "";

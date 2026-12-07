@@ -601,7 +601,10 @@ public abstract class AbstractTerminal implements TerminalExt {
             Attributes prev, long probeTimeout, long drainTimeout, TerminalProbeReader sshReader) {
         long hardDeadline = saturatingAdd(probeTimeout, drainTimeout, 500);
         if (sshReader != null) {
-            hardDeadline = saturatingAdd(hardDeadline, probeTimeout, 0);
+            // The DA2 check uses one probeTimeout, then the batch read gets another
+            // 2 * probeTimeout. Cover both windows so a late batch reply cannot be
+            // recorded after the caller restores attributes and clears results.
+            hardDeadline = saturatingAdd(hardDeadline, probeTimeout, probeTimeout);
         }
         AtomicBoolean probeCompleted = new AtomicBoolean(false);
         Thread probeThread = new Thread(
@@ -678,8 +681,7 @@ public abstract class AbstractTerminal implements TerminalExt {
             while ((reply = sshReader.readReply(deadline, TerminalProbeReader.MODES)) != null) {
                 if (!reply.startsWith("\033[>")) {
                     response.append(reply);
-                    // DA1 format: ESC [ ? ... c (at least ESC[?...c)
-                    if (reply.matches("\\033\\[\\?[^;]+(?:;\\d+)*c")) {
+                    if (TerminalProbeReader.isDa1(reply)) {
                         break;
                     }
                 }
@@ -1025,8 +1027,16 @@ public abstract class AbstractTerminal implements TerminalExt {
 
             // --- Flag probe ---
             int flagCol = probeEmojiWidth(flagEmoji, startCol, sshReader, timeout);
+            if (flagCol < 0) {
+                // A timed-out reply may leave a partial CPR behind; abort rather than
+                // letting the ZWJ measurement complete it and skew the column.
+                return false;
+            }
             // --- ZWJ probe ---
             int zwjCol = probeEmojiWidth(zwjEmoji, startCol, sshReader, timeout);
+            if (zwjCol < 0) {
+                return false;
+            }
 
             // Grouped emoji → 2-column displacement; ungrouped → 4
             groupsRegionalIndicators = (flagCol - startCol == 2);
