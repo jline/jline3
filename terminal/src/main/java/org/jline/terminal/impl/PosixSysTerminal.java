@@ -160,7 +160,7 @@ public class PosixSysTerminal extends AbstractPosixTerminal {
                         ? new SignalInterceptingInputStream(slaveInput, () -> cachedAttributes, this::raise)
                         : slaveInput);
         this.output = new FastBufferedOutputStream(pty.getSlaveOutput());
-        this.reader = NonBlocking.nonBlocking(getName(), input, inputEncoding());
+        this.reader = new TerminalProbeReader(NonBlocking.nonBlocking(getName(), input, inputEncoding()));
         this.writer = new PrintWriter(new OutputStreamWriter(output, outputEncoding()));
         parseInfoCmp();
         if (nativeSignals) {
