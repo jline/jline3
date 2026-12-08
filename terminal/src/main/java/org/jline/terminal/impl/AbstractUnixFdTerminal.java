@@ -21,7 +21,6 @@ import java.nio.charset.Charset;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntConsumer;
-import java.util.function.IntPredicate;
 import java.util.function.IntUnaryOperator;
 
 import org.jline.terminal.Attributes;
@@ -36,7 +35,6 @@ import org.jline.utils.NonBlockingInputStream;
 import org.jline.utils.NonBlockingReader;
 import org.jline.utils.NonCloseableInputStream;
 import org.jline.utils.NonCloseableOutputStream;
-import org.jline.utils.OSUtils;
 import org.jline.utils.ShutdownHooks;
 import org.jline.utils.ShutdownHooks.Task;
 
@@ -289,31 +287,6 @@ public abstract class AbstractUnixFdTerminal extends AbstractTerminal {
                     }
                 }
             }
-        }
-    }
-
-    /**
-     * Validates that the given file descriptors can be used to create a terminal.
-     *
-     * <p>Providers call this before constructing the terminal to get a uniform error message.
-     * The {@code isTty} predicate is provider-specific (FFM and JNI use different native calls).</p>
-     *
-     * @param isTty   predicate that returns {@code true} when the fd is an open tty
-     * @param inFd    input file descriptor to check
-     * @param outFd   output file descriptor to check ({@code inFd} is accepted as a shortcut
-     *                for a bidirectional fd)
-     * @throws UnsupportedOperationException on Windows
-     * @throws IOException if a descriptor is not a tty
-     */
-    public static void checkFdSupport(IntPredicate isTty, int inFd, int outFd) throws IOException {
-        if (OSUtils.IS_WINDOWS) {
-            throw new UnsupportedOperationException("fd terminals are not supported on Windows");
-        }
-        if (!isTty.test(inFd)) {
-            throw new IOException("File descriptor " + inFd + " is not a tty");
-        }
-        if (outFd != inFd && !isTty.test(outFd)) {
-            throw new IOException("File descriptor " + outFd + " is not a tty");
         }
     }
 
