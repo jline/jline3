@@ -21,6 +21,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.apache.sshd.agent.local.ProxyAgentFactory;
 import org.apache.sshd.client.SshClient;
+import org.apache.sshd.client.auth.password.UserAuthPasswordFactory;
 import org.apache.sshd.common.session.Session;
 import org.apache.sshd.server.Environment;
 import org.apache.sshd.server.ExitCallback;
@@ -121,6 +122,9 @@ class SshAgentForwardingTest {
         SshClient client = SshClient.setUpDefaultClient();
         client.setServerKeyVerifier((session, address, key) -> true);
         client.setPasswordIdentityProvider(session -> Collections.singletonList("test"));
+        // Restrict to password auth only — the default client includes keyboard-interactive which
+        // requires user interaction and hangs in a non-interactive test environment.
+        client.setUserAuthFactories(Collections.singletonList(new UserAuthPasswordFactory()));
         return client;
     }
 
