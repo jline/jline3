@@ -133,6 +133,44 @@ public abstract class AbstractUnixSysTerminal extends AbstractTerminal {
         ShutdownHooks.add(closer);
     }
 
+    @SuppressWarnings({"this-escape", "squid:S107"})
+    protected AbstractUnixSysTerminal(
+            TerminalProvider provider,
+            SystemStream systemStream,
+            String name,
+            String type,
+            Charset encoding,
+            Charset inputEncoding,
+            Charset outputEncoding,
+            boolean nativeSignals,
+            SignalHandler signalHandler,
+            Attributes originalAttributes,
+            InputStream rawInput,
+            OutputStream rawOutput)
+            throws IOException {
+        super(name, type, encoding, inputEncoding, outputEncoding, signalHandler);
+        this.provider = provider;
+        this.systemStream = systemStream;
+        this.originalAttributes = originalAttributes;
+        this.nativeSignals = nativeSignals;
+        this.input = NonBlocking.nonBlocking(getName(), rawInput);
+        IntUnaryOperator pollFn = createPollFunction();
+        if (pollFn != null) {
+            this.input.setPollFunction(pollFn);
+            this.pollAvailable = true;
+        } else {
+            this.pollAvailable = false;
+        }
+        cachedAttributes = new Attributes(originalAttributes);
+        this.output = new FastBufferedOutputStream(rawOutput);
+        this.reader = NonBlocking.nonBlocking(getName(), input, inputEncoding());
+        this.writer = new PrintWriter(new OutputStreamWriter(output, outputEncoding()));
+        parseInfoCmp();
+        registerNativeSignals(signalHandler);
+        closer = this::close;
+        ShutdownHooks.add(closer);
+    }
+
     private void registerNativeSignals(SignalHandler signalHandler) {
         if (nativeSignals) {
             for (Signal signal : Signal.values()) {
@@ -295,8 +333,14 @@ public abstract class AbstractUnixSysTerminal extends AbstractTerminal {
                 } finally {
                     try {
                         doSetAttributes(originalAttributes);
+                    } catch (Exception ignore) {
+                        // best-effort attribute restore
                     } finally {
-                        reader.close();
+                        try {
+                            reader.close();
+                        } finally {
+                            output.close();
+                        }
                     }
                 }
             }
