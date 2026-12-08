@@ -178,6 +178,23 @@ class JLineJdkConsole implements JdkConsole {
         }
     }
 
+    // --- JDK 23+ API methods ---
+
+    /**
+     * Reads a single line of text from the console with a literal prompt string.
+     * Unlike {@link #readLine(String, Object...)}, the prompt is not printf-formatted.
+     * <p>
+     * JDK 23+ API.
+     */
+    public String readln(String prompt) {
+        ensureInitialized();
+        try {
+            return reader.readLine(prompt != null ? escapePromptPattern(prompt) : null);
+        } catch (EndOfFileException e) {
+            return null;
+        }
+    }
+
     // --- JDK 25+ API methods (with Locale, and println/print) ---
 
     /**
