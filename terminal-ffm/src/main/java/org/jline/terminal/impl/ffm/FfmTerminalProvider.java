@@ -22,6 +22,7 @@ import org.jline.terminal.Attributes;
 import org.jline.terminal.Size;
 import org.jline.terminal.Terminal;
 import org.jline.terminal.TerminalBuilder;
+import org.jline.terminal.impl.AbstractUnixFdTerminal;
 import org.jline.terminal.impl.PosixPtyTerminal;
 import org.jline.terminal.spi.Pty;
 import org.jline.terminal.spi.SystemStream;
@@ -147,15 +148,7 @@ public class FfmTerminalProvider implements TerminalProvider {
             Terminal.SignalHandler signalHandler,
             boolean closeFds)
             throws IOException {
-        if (OSUtils.IS_WINDOWS) {
-            throw new UnsupportedOperationException("fd terminals are not supported on Windows");
-        }
-        if (!CLibrary.isTty(inFd)) {
-            throw new IOException("File descriptor " + inFd + " is not a tty");
-        }
-        if (outFd != inFd && !CLibrary.isTty(outFd)) {
-            throw new IOException("File descriptor " + outFd + " is not a tty");
-        }
+        AbstractUnixFdTerminal.checkFdSupport(CLibrary::isTty, inFd, outFd);
         return new FfmUnixFdTerminal(
                 this,
                 name,

@@ -18,6 +18,7 @@ import org.jline.terminal.Attributes;
 import org.jline.terminal.Size;
 import org.jline.terminal.Terminal;
 import org.jline.terminal.TerminalBuilder;
+import org.jline.terminal.impl.AbstractUnixFdTerminal;
 import org.jline.terminal.impl.PosixPtyTerminal;
 import org.jline.terminal.impl.TermiosMapping;
 import org.jline.terminal.impl.jni.freebsd.FreeBsdNativePty;
@@ -329,15 +330,7 @@ public class JniTerminalProvider implements TerminalProvider {
             Terminal.SignalHandler signalHandler,
             boolean closeFds)
             throws IOException {
-        if (OSUtils.IS_WINDOWS) {
-            throw new UnsupportedOperationException("fd terminals are not supported on Windows");
-        }
-        if (org.jline.nativ.CLibrary.isatty(inFd) != 1) {
-            throw new IOException("File descriptor " + inFd + " is not a tty");
-        }
-        if (outFd != inFd && org.jline.nativ.CLibrary.isatty(outFd) != 1) {
-            throw new IOException("File descriptor " + outFd + " is not a tty");
-        }
+        AbstractUnixFdTerminal.checkFdSupport(fd -> org.jline.nativ.CLibrary.isatty(fd) == 1, inFd, outFd);
         TermiosMapping mapping = TermiosMapping.forCurrentPlatform();
         return new JniUnixFdTerminal(
                 this,
