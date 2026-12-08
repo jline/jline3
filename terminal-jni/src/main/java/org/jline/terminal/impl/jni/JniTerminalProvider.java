@@ -317,6 +317,44 @@ public class JniTerminalProvider implements TerminalProvider {
     }
 
     @Override
+    public Terminal newTerminal(
+            String name,
+            String type,
+            int inFd,
+            int outFd,
+            Charset encoding,
+            Charset inputEncoding,
+            Charset outputEncoding,
+            boolean nativeSignals,
+            Terminal.SignalHandler signalHandler,
+            boolean closeFds)
+            throws IOException {
+        if (OSUtils.IS_WINDOWS) {
+            throw new UnsupportedOperationException("fd terminals are not supported on Windows");
+        }
+        if (org.jline.nativ.CLibrary.isatty(inFd) != 1) {
+            throw new IOException("File descriptor " + inFd + " is not a tty");
+        }
+        if (outFd != inFd && org.jline.nativ.CLibrary.isatty(outFd) != 1) {
+            throw new IOException("File descriptor " + outFd + " is not a tty");
+        }
+        TermiosMapping mapping = TermiosMapping.forCurrentPlatform();
+        return new JniUnixFdTerminal(
+                this,
+                mapping,
+                name,
+                type,
+                inFd,
+                outFd,
+                encoding,
+                inputEncoding,
+                outputEncoding,
+                nativeSignals,
+                signalHandler,
+                closeFds);
+    }
+
+    @Override
     public boolean isSystemStream(SystemStream stream) {
         try {
             if (OSUtils.IS_WINDOWS) {

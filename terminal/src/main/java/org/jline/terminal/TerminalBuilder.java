@@ -381,8 +381,11 @@ public final class TerminalBuilder {
     private Boolean devTty;
     private Attributes attributes;
     private Size size;
-    private boolean nativeSignals = true;
+    private Boolean nativeSignals;
     private Terminal.SignalHandler signalHandler = Terminal.SignalHandler.SIG_DFL;
+    private int inFd = -1;
+    private int outFd = -1;
+    private boolean closeFds = true;
     private boolean paused = false;
     private Boolean graphemeCluster;
     private UnaryOperator<String> env;
@@ -776,6 +779,45 @@ public final class TerminalBuilder {
     }
 
     /**
+     * Sets the native file descriptors to use for a tty-backed terminal.
+     *
+     * <p>When set, {@link #build()} creates a terminal backed by these native file descriptors
+     * rather than the process's standard streams. Both descriptors must refer to open terminal
+     * devices (ttys). This is useful for receiving a tty from another process via SCM_RIGHTS.</p>
+     *
+     * <p>When {@code inFd == outFd} the same descriptor is used for both directions.
+     * The file descriptors are closed when the terminal is closed unless
+     * {@link #closeFds(boolean)} is set to {@code false}.</p>
+     *
+     * <p>This option is mutually exclusive with {@link #streams(InputStream, OutputStream)}
+     * and {@link #system(boolean) system(true)}.</p>
+     *
+     * @param inFd  native file descriptor for input (must be a tty, >= 0)
+     * @param outFd native file descriptor for output (must be a tty, >= 0)
+     * @return this builder
+     */
+    public TerminalBuilder fileDescriptors(int inFd, int outFd) {
+        this.inFd = inFd;
+        this.outFd = outFd;
+        return this;
+    }
+
+    /**
+     * Controls whether the native file descriptors set via {@link #fileDescriptors(int, int)}
+     * are closed when the terminal is closed.
+     *
+     * <p>Defaults to {@code true}. Set to {@code false} when the caller retains ownership
+     * of the file descriptors and is responsible for closing them.</p>
+     *
+     * @param closeFds {@code true} to close fds on terminal close (default), {@code false} to keep them open
+     * @return this builder
+     */
+    public TerminalBuilder closeFds(boolean closeFds) {
+        this.closeFds = closeFds;
+        return this;
+    }
+
+    /**
      * Determines the default value for signal handlers.
      * All signals will be mapped to the given handler.
      * @param signalHandler the default signal handler
@@ -1035,6 +1077,44 @@ public final class TerminalBuilder {
         Charset stdoutEncoding = computeStdoutEncoding();
         Charset stderrEncoding = computeStderrEncoding();
         Terminal terminal = null;
+
+        // File-descriptor path: takes priority over system/stream logic
+        if (inFd >= 0) {
+            if (in != null || out != null) {
+                throw new IllegalArgumentException("Cannot use both fileDescriptors() and streams()");
+            }
+            if (Boolean.TRUE.equals(system)) {
+                throw new IllegalArgumentException("Cannot use both fileDescriptors() and system(true)");
+            }
+            boolean effectiveNativeSignals = nativeSignals != null ? nativeSignals : false;
+            for (TerminalProvider prov : providers) {
+                if (terminal == null) {
+                    try {
+                        terminal = prov.newTerminal(
+                                name,
+                                type,
+                                inFd,
+                                outFd,
+                                encoding,
+                                stdinEncoding,
+                                stdoutEncoding,
+                                effectiveNativeSignals,
+                                signalHandler,
+                                closeFds);
+                    } catch (UnsupportedOperationException e) {
+                        // provider does not support fd terminals, try next
+                    } catch (Throwable t) {
+                        Log.debug("Error creating " + prov.name() + " based fd terminal: ", t.getMessage(), t);
+                        exception.addSuppressed(t);
+                    }
+                }
+            }
+            if (terminal == null) {
+                throw exception;
+            }
+            return terminal;
+        }
+        boolean resolvedNativeSignals = nativeSignals != null ? nativeSignals : true;
         SystemStream systemStream = null;
         boolean ansiPassThrough = false;
         if ((system != null && system) || (system == null && in == null && out == null)) {
@@ -1078,7 +1158,7 @@ public final class TerminalBuilder {
                                     encoding,
                                     stdinEncoding,
                                     outputEncoding,
-                                    nativeSignals,
+                                    resolvedNativeSignals,
                                     signalHandler,
                                     paused,
                                     systemStream);
@@ -1114,7 +1194,7 @@ public final class TerminalBuilder {
                                         encoding,
                                         stdinEncoding,
                                         stdoutEncoding,
-                                        nativeSignals,
+                                        resolvedNativeSignals,
                                         signalHandler,
                                         paused);
                             } catch (UnsupportedOperationException e) {
@@ -1173,7 +1253,7 @@ public final class TerminalBuilder {
                                 encoding,
                                 stdinEncoding,
                                 outputEncoding,
-                                nativeSignals,
+                                resolvedNativeSignals,
                                 signalHandler,
                                 paused,
                                 systemStream);
@@ -1237,7 +1317,7 @@ public final class TerminalBuilder {
                                 encoding,
                                 stdinEncoding,
                                 outputEncoding,
-                                nativeSignals,
+                                resolvedNativeSignals,
                                 signalHandler,
                                 paused,
                                 systemStream);

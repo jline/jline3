@@ -30,6 +30,7 @@ import org.jline.terminal.Attributes.LocalFlag;
 import org.jline.terminal.Size;
 import org.jline.terminal.Terminal;
 import org.jline.terminal.impl.TermiosMapping;
+import org.jline.terminal.spi.TerminalExt;
 import org.jline.utils.OSUtils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
@@ -42,9 +43,34 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class FfmTest {
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void testNewTerminalFromFileDescriptors() throws IOException {
+        // Use stdin fd 0; skip if not a tty (e.g. in CI with piped input)
+        assumeFalse(OSUtils.IS_WINDOWS);
+        assumeTrue(CLibrary.isTty(0), "fd 0 is not a tty — skipping fd terminal test");
+        try (Terminal terminal = new FfmTerminalProvider()
+                .newTerminal(
+                        "fd-terminal",
+                        "xterm",
+                        0,
+                        1,
+                        Charset.defaultCharset(),
+                        Charset.defaultCharset(),
+                        Charset.defaultCharset(),
+                        false,
+                        Terminal.SignalHandler.SIG_DFL,
+                        false)) {
+            assertNotNull(terminal);
+            assertNotNull(terminal.getSize());
+            assertNull(((TerminalExt) terminal).getSystemStream());
+        }
+    }
 
     @Test
     @DisabledOnOs(OS.WINDOWS) // non system terminals are not supported on windows

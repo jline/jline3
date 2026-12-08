@@ -187,6 +187,46 @@ public interface TerminalProvider {
             throws IOException;
 
     /**
+     * Creates a terminal connected to existing native file descriptors.
+     *
+     * <p>This method creates a terminal backed by arbitrary native tty file descriptor numbers,
+     * for example file descriptors received from another process via Unix domain socket ancillary
+     * data (SCM_RIGHTS). The descriptors must already refer to open terminal devices.</p>
+     *
+     * <p>The default implementation throws {@link UnsupportedOperationException}.
+     * Providers that support this functionality (FFM, JNI on POSIX) should override.</p>
+     *
+     * @param name the name of the terminal
+     * @param type the terminal type (e.g., "xterm", "dumb")
+     * @param inFd the native file descriptor number for input (must be a tty)
+     * @param outFd the native file descriptor number for output (must be a tty)
+     * @param encoding the general character encoding to use
+     * @param inputEncoding the character encoding to use for input
+     * @param outputEncoding the character encoding to use for output
+     * @param nativeSignals whether to use native signal handling
+     * @param signalHandler the signal handler to use
+     * @param closeFds whether to close the native file descriptors when the terminal is closed
+     * @return a new terminal backed by the given file descriptors
+     * @throws IOException if an I/O error occurs or a descriptor is not a tty
+     * @throws UnsupportedOperationException if this provider does not support this operation
+     */
+    default Terminal newTerminal(
+            String name,
+            String type,
+            int inFd,
+            int outFd,
+            Charset encoding,
+            Charset inputEncoding,
+            Charset outputEncoding,
+            boolean nativeSignals,
+            Terminal.SignalHandler signalHandler,
+            boolean closeFds)
+            throws IOException {
+        throw new UnsupportedOperationException(
+                "Provider " + name() + " does not support creating a terminal from file descriptors");
+    }
+
+    /**
      * Checks if the specified system stream is available on this platform.
      *
      * <p>
