@@ -329,12 +329,12 @@ public abstract class AbstractUnixSysTerminal extends AbstractTerminal {
                 super.doClose();
             } finally {
                 try {
-                    input.close();
+                    doSetAttributes(originalAttributes);
+                } catch (Exception ignore) {
+                    // best-effort attribute restore
                 } finally {
                     try {
-                        doSetAttributes(originalAttributes);
-                    } catch (Exception ignore) {
-                        // best-effort attribute restore
+                        input.close();
                     } finally {
                         try {
                             reader.close();

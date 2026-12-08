@@ -61,6 +61,36 @@ public abstract class AbstractUnixFdTerminal extends AbstractUnixSysTerminal {
             boolean closeFds,
             Attributes originalAttributes)
             throws IOException {
+        this(
+                provider,
+                name,
+                type,
+                inFd,
+                outFd,
+                encoding,
+                inputEncoding,
+                outputEncoding,
+                nativeSignals,
+                signalHandler,
+                originalAttributes,
+                buildRawStreams(inFd, outFd, closeFds));
+    }
+
+    @SuppressWarnings({"this-escape", "squid:S107"})
+    private AbstractUnixFdTerminal(
+            TerminalProvider provider,
+            String name,
+            String type,
+            int inFd,
+            int outFd,
+            Charset encoding,
+            Charset inputEncoding,
+            Charset outputEncoding,
+            boolean nativeSignals,
+            SignalHandler signalHandler,
+            Attributes originalAttributes,
+            RawStreams streams)
+            throws IOException {
         super(
                 provider,
                 null,
@@ -72,24 +102,38 @@ public abstract class AbstractUnixFdTerminal extends AbstractUnixSysTerminal {
                 nativeSignals,
                 signalHandler,
                 originalAttributes,
-                buildRawInput(inFd, closeFds),
-                buildRawOutput(inFd, outFd, closeFds));
+                streams.input,
+                streams.output);
         this.inFd = inFd;
         this.outFd = outFd;
     }
 
-    private static InputStream buildRawInput(int inFd, boolean closeFds) {
-        FileDescriptor fd = AbstractPty.newDescriptor(inFd);
-        InputStream rawIn = new FileInputStream(fd);
-        InputStream wrapped = new EioToEofInputStream(rawIn);
-        return closeFds ? wrapped : new NonCloseableInputStream(wrapped);
+    private static RawStreams buildRawStreams(int inFd, int outFd, boolean closeFds) {
+        FileDescriptor inDesc = AbstractPty.newDescriptor(inFd);
+        FileDescriptor outDesc = (inFd == outFd) ? inDesc : AbstractPty.newDescriptor(outFd);
+
+        InputStream rawIn = new FileInputStream(inDesc);
+        InputStream wrappedIn = new EioToEofInputStream(rawIn);
+        if (!closeFds) {
+            wrappedIn = new NonCloseableInputStream(wrappedIn);
+        }
+
+        OutputStream rawOut = new FileOutputStream(outDesc);
+        if (!closeFds) {
+            rawOut = new NonCloseableOutputStream(rawOut);
+        }
+
+        return new RawStreams(wrappedIn, rawOut);
     }
 
-    private static OutputStream buildRawOutput(int inFd, int outFd, boolean closeFds) {
-        FileDescriptor fd = AbstractPty.newDescriptor(outFd);
-        OutputStream rawOut = new FileOutputStream(fd);
-        // When !closeFds or sharing the same fd as input, prevent double-close
-        return (!closeFds || inFd == outFd) ? new NonCloseableOutputStream(rawOut) : rawOut;
+    private static class RawStreams {
+        final InputStream input;
+        final OutputStream output;
+
+        RawStreams(InputStream input, OutputStream output) {
+            this.input = input;
+            this.output = output;
+        }
     }
 
     /**
