@@ -135,6 +135,42 @@ public class FfmTerminalProvider implements TerminalProvider {
     }
 
     @Override
+    public Terminal newTerminal(
+            String name,
+            String type,
+            int inFd,
+            int outFd,
+            Charset encoding,
+            Charset inputEncoding,
+            Charset outputEncoding,
+            boolean nativeSignals,
+            Terminal.SignalHandler signalHandler,
+            boolean closeFds)
+            throws IOException {
+        if (OSUtils.IS_WINDOWS) {
+            throw new UnsupportedOperationException("fd terminals are not supported on Windows");
+        }
+        if (!CLibrary.isTty(inFd)) {
+            throw new IOException("File descriptor " + inFd + " is not a tty");
+        }
+        if (outFd != inFd && !CLibrary.isTty(outFd)) {
+            throw new IOException("File descriptor " + outFd + " is not a tty");
+        }
+        return new FfmUnixFdTerminal(
+                this,
+                name,
+                type,
+                inFd,
+                outFd,
+                encoding,
+                inputEncoding,
+                outputEncoding,
+                nativeSignals,
+                signalHandler,
+                closeFds);
+    }
+
+    @Override
     public boolean isSystemStream(SystemStream stream) {
         if (OSUtils.IS_WINDOWS) {
             return isWindowsSystemStream(stream);
