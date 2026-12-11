@@ -538,6 +538,12 @@ public class DeferredTerminal implements TerminalExt {
     }
 
     @Override
+    public boolean isModeSupported(Mode mode) {
+        // Not ready yet: report no support rather than wait for the terminal
+        return isReady() && terminal().isModeSupported(mode);
+    }
+
+    @Override
     public boolean hasFocusSupport() {
         return terminal().hasFocusSupport();
     }

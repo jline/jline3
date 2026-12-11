@@ -70,6 +70,20 @@ class DeferredTerminalTest {
     }
 
     @Test
+    void modeSupportDelegatesOnceReady() throws Exception {
+        LineDisciplineTerminal real = new LineDisciplineTerminal(
+                "test", "xterm-256color", new ByteArrayOutputStream(), StandardCharsets.UTF_8);
+        real.slaveInputPipe.write("\033_Gi=31;OK\033\\\033[?62;4c".getBytes(StandardCharsets.UTF_8));
+        real.slaveInputPipe.flush();
+        try (DeferredTerminal deferred = new DeferredTerminal()) {
+            assertFalse(deferred.isModeSupported(Terminal.Mode.KITTY_GRAPHICS), "not ready: no support, no waiting");
+            deferred.complete(real);
+            assertTrue(deferred.isModeSupported(Terminal.Mode.KITTY_GRAPHICS));
+            assertTrue(deferred.isModeSupported(Terminal.Mode.SIXEL));
+        }
+    }
+
+    @Test
     void descriptionAndMetadataDelegateToRealTerminal() throws Exception {
         TerminalProvider provider = new DumbTerminalProvider();
         Terminal real = new DumbTerminal(

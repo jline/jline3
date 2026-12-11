@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 import java.util.function.UnaryOperator;
+import java.util.regex.Pattern;
 
 import org.jline.terminal.Attributes;
 import org.jline.terminal.Attributes.ControlChar;
@@ -120,6 +121,12 @@ public abstract class AbstractTerminal implements TerminalExt {
 
     /** CSI prefix for DEC private mode sequences ({@code ESC [ ?}). */
     static final String CSI_DEC = "\033[?";
+
+    /**
+     * A complete DA1 reply at the end of a response, {@code ESC [ ? … c} or
+     * {@code ESC [ … c}, so a {@code c} in other replies' text doesn't end the read.
+     */
+    private static final Pattern DA1_REPLY_END = Pattern.compile("\033\\[\\??[0-9;]*c$");
 
     /** Image ID of the Kitty graphics query in the batch mode probe. */
     static final int KITTY_GRAPHICS_QUERY_ID = 31;
@@ -1144,9 +1151,11 @@ public abstract class AbstractTerminal implements TerminalExt {
                 response.append((char) c);
 
                 // Complete DA1 response: ESC[?...c or ESC[...c
-                String responseStr = response.toString();
-                if (responseStr.contains("\033[") && responseStr.endsWith("c")) {
-                    return responseStr;
+                if (c == 'c') {
+                    String responseStr = response.toString();
+                    if (DA1_REPLY_END.matcher(responseStr).find()) {
+                        return responseStr;
+                    }
                 }
 
                 if (response.length() > 200) break;
