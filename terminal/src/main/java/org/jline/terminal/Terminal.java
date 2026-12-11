@@ -1334,6 +1334,7 @@ public interface Terminal extends Closeable, Flushable, Sized {
      * results are cached for subsequent queries.</p>
      *
      * @see #isModeSupported(Mode)
+     * @since 4.4.0
      */
     enum Mode {
         /**
@@ -1343,20 +1344,50 @@ public interface Terminal extends Closeable, Flushable, Sized {
          * ({@code CSI c} / {@code CSI ? ... c}): attribute code {@code 4}
          * indicates Sixel support. No extra query is needed — the DA1
          * response is already read as the batch probe sentinel.</p>
+         *
+         * @since 4.4.0
          */
         SIXEL(-1),
+        /**
+         * <a href="https://sw.kovidgoyal.net/kitty/graphics-protocol/">Kitty
+         * graphics protocol</a>.
+         *
+         * <p>Support for images sent inside the escape sequence ({@code t=d}),
+         * as {@code KittyGraphics} sends them. Probed with a graphics query that
+         * only asks whether the terminal accepts such an image
+         * ({@code ESC _ G i=<id>,s=1,v=1,a=q,t=d,f=24;AAAA ESC \}), which a
+         * supporting terminal answers with {@code ESC _ G i=<id>;OK ESC \}.
+         * Not sent to terminal types that can't show images.</p>
+         *
+         * @since 4.8.0
+         */
+        KITTY_GRAPHICS(-2),
         /**
          * <a href="https://sw.kovidgoyal.net/kitty/keyboard-protocol/">Kitty
          * Keyboard Protocol</a>.
          *
          * <p>Probed via {@code CSI ? u}; not a DEC private mode.</p>
+         *
+         * @since 4.4.0
          */
         KITTY_KEYBOARD(0),
-        /** Synchronized output (DEC private mode 2026). */
+        /**
+         * Synchronized output (DEC private mode 2026).
+         *
+         * @since 4.4.0
+         */
         SYNCHRONIZED_OUTPUT(2026),
-        /** Grapheme cluster / Unicode Core (DEC private mode 2027). */
+        /**
+         * Grapheme cluster / Unicode Core (DEC private mode 2027).
+         *
+         * @since 4.4.0
+         */
         GRAPHEME_CLUSTER(2027),
-        /** In-band window resize notifications (DEC private mode 2048). */
+        /**
+         * In-band window resize notifications (DEC private mode 2048).
+         *
+         * @since 4.4.0
+         */
         IN_BAND_RESIZE(2048);
 
         private final int modeId;
@@ -1368,8 +1399,11 @@ public interface Terminal extends Closeable, Flushable, Sized {
         /**
          * Returns the DEC private mode number, {@code 0} for modes that
          * use a custom query (e.g. {@link #KITTY_KEYBOARD}), or a
-         * negative value for modes detected from the DA1 response
-         * (e.g. {@link #SIXEL}).
+         * negative value for modes detected another way: {@link #SIXEL}
+         * from the DA1 response, and {@link #KITTY_GRAPHICS} from the
+         * reply to a graphics query.
+         *
+         * @return the mode identifier
          */
         public int mode() {
             return modeId;
@@ -1384,8 +1418,9 @@ public interface Terminal extends Closeable, Flushable, Sized {
      * {@link org.jline.terminal.impl.AbstractTerminal}) override this
      * to trigger a single batch probe on first call: DEC private modes
      * are queried via DECRQM, the Kitty Keyboard Protocol via
-     * {@code CSI ? u}, and Sixel support is detected from the DA1
-     * response. Results are cached for subsequent calls.</p>
+     * {@code CSI ? u}, Kitty graphics via a graphics query, and Sixel
+     * support is detected from the DA1 response. Results are cached for
+     * subsequent calls.</p>
      *
      * @param mode the mode to check
      * @return {@code true} if the terminal supports the mode

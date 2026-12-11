@@ -496,4 +496,84 @@ class DecModeProbeTest {
         // Combined response: DECRPM + DA1 with Sixel attribute
         assertTrue(AbstractTerminal.parseSixelFromDa1("\033[?2027;1$y\033[?64;4c"));
     }
+
+    // --- Kitty graphics ---
+
+    @Test
+    void testKittyGraphicsSupportedWhenQueryAnswered() throws Exception {
+        ByteArrayOutputStream masterOutput = new ByteArrayOutputStream();
+        try (LineDisciplineTerminal terminal =
+                new LineDisciplineTerminal("test", "xterm-256color", masterOutput, StandardCharsets.UTF_8)) {
+            terminal.slaveInputPipe.write("\033_Gi=31;OK\033\\\033[?62;22c".getBytes(StandardCharsets.UTF_8));
+            terminal.slaveInputPipe.flush();
+
+            assertTrue(terminal.isModeSupported(Mode.KITTY_GRAPHICS));
+            assertTrue(new KittyGraphics().isSupported(terminal));
+            String output = masterOutput.toString(StandardCharsets.UTF_8);
+            assertTrue(
+                    output.contains(AbstractTerminal.kittyGraphicsQuery(31) + "\033[c"),
+                    "the graphics query must come right before the DA1 sentinel");
+        }
+    }
+
+    @Test
+    void testKittyGraphicsNotSupportedWhenOnlyDa1Answers() throws Exception {
+        ByteArrayOutputStream masterOutput = new ByteArrayOutputStream();
+        try (LineDisciplineTerminal terminal =
+                new LineDisciplineTerminal("test", "xterm-256color", masterOutput, StandardCharsets.UTF_8)) {
+            terminal.slaveInputPipe.write("\033[?62;22c".getBytes(StandardCharsets.UTF_8));
+            terminal.slaveInputPipe.flush();
+
+            assertFalse(terminal.isModeSupported(Mode.KITTY_GRAPHICS));
+        }
+    }
+
+    @Test
+    void testKittyGraphicsErrorReplyIsNotSupport() throws Exception {
+        ByteArrayOutputStream masterOutput = new ByteArrayOutputStream();
+        try (LineDisciplineTerminal terminal =
+                new LineDisciplineTerminal("test", "xterm-256color", masterOutput, StandardCharsets.UTF_8)) {
+            terminal.slaveInputPipe.write(
+                    "\033_Gi=31;EINVAL:bad format\033\\\033[?62c".getBytes(StandardCharsets.UTF_8));
+            terminal.slaveInputPipe.flush();
+
+            assertFalse(terminal.isModeSupported(Mode.KITTY_GRAPHICS));
+        }
+    }
+
+    @Test
+    void testKittyGraphicsErrorReplyDoesNotEndRead() throws Exception {
+        // The error text ends in 'c' after the keyboard reply's CSI: only the DA1 reply ends the read
+        ByteArrayOutputStream masterOutput = new ByteArrayOutputStream();
+        try (LineDisciplineTerminal terminal =
+                new LineDisciplineTerminal("test", "xterm-256color", masterOutput, StandardCharsets.UTF_8)) {
+            terminal.slaveInputPipe.write(
+                    "\033[?1u\033_Gi=31;ENOTSUP:unsupported action\033\\\033[?64;4c".getBytes(StandardCharsets.UTF_8));
+            terminal.slaveInputPipe.flush();
+
+            assertFalse(terminal.isModeSupported(Mode.KITTY_GRAPHICS));
+            assertTrue(terminal.isModeSupported(Mode.SIXEL), "the DA1 reply after the error must be read");
+        }
+    }
+
+    @Test
+    void testKittyGraphicsReplyMustMatchQueryId() {
+        assertTrue(AbstractTerminal.parseKittyGraphicsReply("\033_Gi=31;OK\033\\\033[?62c", 31));
+        assertFalse(AbstractTerminal.parseKittyGraphicsReply("\033_Gi=32;OK\033\\\033[?62c", 31));
+    }
+
+    @Test
+    void testKittyGraphicsQueryNotSentToLinuxConsole() throws Exception {
+        ByteArrayOutputStream masterOutput = new ByteArrayOutputStream();
+        try (LineDisciplineTerminal terminal =
+                new LineDisciplineTerminal("test", "linux", masterOutput, StandardCharsets.UTF_8)) {
+            terminal.slaveInputPipe.write("\033[?6c".getBytes(StandardCharsets.UTF_8));
+            terminal.slaveInputPipe.flush();
+
+            assertFalse(terminal.isModeSupported(Mode.KITTY_GRAPHICS));
+            String output = masterOutput.toString(StandardCharsets.UTF_8);
+            assertFalse(output.contains("\033_G"), "the Linux console may print an APC sequence as text");
+            assertTrue(output.contains("\033[c"), "the rest of the probe is still sent");
+        }
+    }
 }
