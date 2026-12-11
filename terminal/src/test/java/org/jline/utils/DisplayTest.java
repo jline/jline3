@@ -1434,4 +1434,60 @@ class DisplayTest {
             assertTrue(bsuPos < esuPos, "BSU must come before ESU in status update");
         }
     }
+
+    /**
+     * In grapheme cluster mode, a changed line is repainted by writing the new text before clearing the rest of the
+     * row, so the terminal never shows the row blank.
+     */
+    @Test
+    void graphemeRepaintWritesBeforeClearing() throws IOException {
+        try (VirtualTerminal terminal = new VirtualTerminal("test", "xterm", StandardCharsets.UTF_8, 20, 5)) {
+            terminal.setGraphemeClusterMode(true, true);
+            Display display = new Display(terminal, false);
+            display.resize(Size.of(20, 5));
+            display.update(List.of(new AttributedString("> hello")), 7);
+            terminal.flush();
+
+            terminal.startCapture();
+            display.update(List.of(new AttributedString("> he")), 4);
+            terminal.flush();
+            String output = new String(terminal.stopCapture(), StandardCharsets.UTF_8);
+
+            int text = output.indexOf("> he");
+            int clear = output.indexOf("\033[K");
+            assertTrue(text >= 0, "the line should be repainted, output: " + output.replace("\033", "\\e"));
+            assertTrue(
+                    clear > text, "the row should be cleared after the text, output: " + output.replace("\033", "\\e"));
+            assertEquals("> he                ", row(terminal, 0));
+        }
+    }
+
+    /**
+     * A grapheme cluster mode repaint that fills the row doesn't clear, which would erase its last column.
+     */
+    @Test
+    void graphemeRepaintKeepsFullRow() throws IOException {
+        try (VirtualTerminal terminal = new VirtualTerminal("test", "xterm", StandardCharsets.UTF_8, 10, 5)) {
+            terminal.setGraphemeClusterMode(true, true);
+            Display display = new Display(terminal, false);
+            display.resize(Size.of(10, 5));
+            display.update(List.of(new AttributedString("> abcdefg")), 9);
+            terminal.flush();
+
+            display.update(List.of(new AttributedString("> abcdefgh")), 10);
+            terminal.flush();
+
+            assertEquals("> abcdefgh", row(terminal, 0));
+        }
+    }
+
+    private static String row(VirtualTerminal terminal, int row) {
+        int cols = terminal.getSize().getColumns();
+        long[] screen = terminal.dump();
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < cols; i++) {
+            sb.append((char) screen[i + cols * row]);
+        }
+        return sb.toString();
+    }
 }

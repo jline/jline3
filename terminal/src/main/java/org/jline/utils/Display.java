@@ -620,22 +620,28 @@ public class Display implements Sized {
                 // combine or uncombine characters as ZWJ and other combining code points
                 // are added incrementally. This invalidates cursor position tracking
                 // based on char-level diffs. Force a full line repaint in this case.
+                // The new text is written before the rest of the row is cleared, so the
+                // terminal never shows the row blank.
                 if (terminal.getGraphemeClusterMode() && !equalsRange(oldLine, oStart, oEnd, newLine, nStart, nEnd)) {
                     cursorPos = moveVisualCursorTo(currentPos);
-                    ensureDefaultAnsiStyle();
-                    if (!puts(Capability.clr_eol)) {
-                        int oldLen = oldLine.columnLength(
-                                terminal, graphemeBreakIterator, graphemeCharIterator, oStart, oEnd);
-                        if (oldLen > 0) {
-                            rawPrint(' ', oldLen);
-                            cursorPos += oldLen;
-                            cursorPos = moveVisualCursorTo(currentPos);
+                    rawPrint(newLine, nStart, nEnd);
+                    int newLen =
+                            newLine.columnLength(terminal, graphemeBreakIterator, graphemeCharIterator, nStart, nEnd);
+                    cursorPos += newLen;
+                    currentPos = cursorPos;
+                    // A full row leaves the cursor on its last column, where clearing would erase that column.
+                    if (newLine.columnLength(terminal, graphemeBreakIterator, graphemeCharIterator, 0, nEnd)
+                            < columns) {
+                        ensureDefaultAnsiStyle();
+                        if (!puts(Capability.clr_eol)) {
+                            int oldLen = oldLine.columnLength(
+                                    terminal, graphemeBreakIterator, graphemeCharIterator, oStart, oEnd);
+                            if (oldLen > newLen) {
+                                rawPrint(' ', oldLen - newLen);
+                                cursorPos += oldLen - newLen;
+                            }
                         }
                     }
-                    rawPrint(newLine, nStart, nEnd);
-                    cursorPos +=
-                            newLine.columnLength(terminal, graphemeBreakIterator, graphemeCharIterator, nStart, nEnd);
-                    currentPos = cursorPos;
                     lineIndex++;
                     boolean newWrap2 = !newNL && lineIndex < newLines.size();
                     if (targetCursorPos + 1 == lineIndex * columns1 && (newWrap2 || !delayLineWrap)) targetCursorPos++;
