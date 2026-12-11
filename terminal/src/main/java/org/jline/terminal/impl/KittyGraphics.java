@@ -278,7 +278,9 @@ public class KittyGraphics implements TerminalGraphics {
         Integer columns = options.getWidth();
         Integer rows = options.getHeight();
         if (fitsInArea(options) && cellSize != null) {
-            double areaRatio = (double) (columns * cellSize.getWidth()) / (rows * cellSize.getHeight());
+            int areaColumns = columns;
+            int areaRows = rows;
+            double areaRatio = (double) (areaColumns * cellSize.getWidth()) / (areaRows * cellSize.getHeight());
             double imageRatio = (double) image.getWidth() / image.getHeight();
             if (imageRatio > areaRatio) {
                 rows = null;

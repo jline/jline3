@@ -521,6 +521,32 @@ class TerminalGraphicsTest {
     }
 
     @Test
+    void testSixelSizedImageIsNotCappedAgain() throws IOException {
+        SixelGraphics sixel = new SixelGraphics();
+        TerminalGraphics.ImageOptions options = new TerminalGraphics.ImageOptions()
+                .size(100, 40)
+                .preserveAspectRatio(false)
+                .cellSize(CellSize.of(8, 16));
+
+        String sequence = sixel.convertImage(testImage, options);
+
+        // 640 pixels make 107 bands of 6, separated by graphics new lines.
+        long newLines = sequence.chars().filter(c -> c == '-').count();
+        assertTrue(newLines >= 106, "the requested 640 pixel height must not be capped, got " + newLines + " bands");
+    }
+
+    @Test
+    void testSixelNarrowSizedImageEncodes() throws IOException {
+        SixelGraphics sixel = new SixelGraphics();
+        TerminalGraphics.ImageOptions options = new TerminalGraphics.ImageOptions()
+                .height(40)
+                .preserveAspectRatio(false)
+                .cellSize(CellSize.of(8, 16));
+
+        assertNotNull(sixel.convertImage(new BufferedImage(1, 10, BufferedImage.TYPE_INT_RGB), options));
+    }
+
+    @Test
     void testSixelAndITerm2RestoreCursor() throws IOException {
         TerminalGraphics.ImageOptions options = new TerminalGraphics.ImageOptions().moveCursor(false);
 

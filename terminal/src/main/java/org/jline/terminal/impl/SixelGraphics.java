@@ -250,10 +250,19 @@ public class SixelGraphics implements TerminalGraphics {
         }
 
         // Resize the image if it's too large
-        BufferedImage resizedImage = resizeImageIfNeeded(image);
+        return encodeSixel(resizeImageIfNeeded(image));
+    }
 
+    /**
+     * Encodes an image as Sixel data at its current size.
+     *
+     * @param image the image to encode
+     * @return a string containing the Sixel data
+     * @throws IOException if an I/O error occurs
+     */
+    private static String encodeSixel(BufferedImage image) throws IOException {
         // Convert to indexed color if needed
-        BufferedImage indexedImage = convertToIndexedColor(resizedImage);
+        BufferedImage indexedImage = convertToIndexedColor(image);
 
         // Generate Sixel data
         return generateSixelData(indexedImage);
@@ -612,7 +621,8 @@ public class SixelGraphics implements TerminalGraphics {
 
     /**
      * Encodes an image as Sixel data, saving the cursor before it and restoring it
-     * after if the options leave the cursor in place.
+     * after if the options leave the cursor in place. An image the options give a
+     * size for is encoded at that size; others are capped at the default maximum.
      *
      * @param image the image, already sized
      * @param options display options
@@ -620,7 +630,8 @@ public class SixelGraphics implements TerminalGraphics {
      * @throws IOException if an I/O error occurs
      */
     private static String encode(BufferedImage image, TerminalGraphics.ImageOptions options) throws IOException {
-        String sixel = convertToSixel(image);
+        boolean sized = options.getWidth() != null || options.getHeight() != null;
+        String sixel = sized ? encodeSixel(image) : convertToSixel(image);
         return Boolean.FALSE.equals(options.getMoveCursor()) ? "\0337" + sixel + "\0338" : sixel;
     }
 
