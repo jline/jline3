@@ -14,6 +14,7 @@ import java.util.function.IntUnaryOperator;
 
 import org.jline.nativ.CLibrary;
 import org.jline.terminal.Attributes;
+import org.jline.terminal.CellSize;
 import org.jline.terminal.Size;
 import org.jline.terminal.Sized;
 import org.jline.terminal.impl.AbstractUnixSysTerminal;
@@ -104,6 +105,11 @@ public class JniUnixSysTerminal extends AbstractUnixSysTerminal {
         CLibrary.WinSize sz = new CLibrary.WinSize();
         CLibrary.ioctl(outputFd, CLibrary.TIOCGWINSZ, sz);
         return Size.of(sz.ws_col, sz.ws_row);
+    }
+
+    @Override
+    public CellSize getCellSize() {
+        return JniNativePty.getCellSize(outputFd);
     }
 
     @Override

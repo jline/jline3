@@ -13,6 +13,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 
+import org.jline.terminal.CellSize;
 import org.jline.terminal.Terminal;
 
 /**
@@ -73,20 +74,50 @@ public interface TerminalGraphics {
         private Integer height;
         private Boolean preserveAspectRatio = true;
         private Boolean inline = true;
+        private Boolean moveCursor = true;
+        private CellSize cellSize;
         private String name;
 
         public ImageOptions() {}
 
+        /**
+         * Sets the width to draw the image at, in character cells.
+         *
+         * <p>Sixel has no cell units, so it converts cells to pixels with the cell size
+         * from {@link #cellSize(CellSize)}, or else, when displaying, from
+         * {@link Terminal#getCellSize()}. If neither is known, Sixel treats the value as
+         * pixels.</p>
+         *
+         * @param width the width in cells
+         * @return these options
+         */
         public ImageOptions width(int width) {
             this.width = width;
             return this;
         }
 
+        /**
+         * Sets the height to draw the image at, in character cells. Sixel converts
+         * cells to pixels as described in {@link #width(int)}.
+         *
+         * @param height the height in cells
+         * @return these options
+         */
         public ImageOptions height(int height) {
             this.height = height;
             return this;
         }
 
+        /**
+         * Sets the width and height to draw the image at, in character cells. With
+         * {@link #preserveAspectRatio(boolean)} on, the default, the image is scaled
+         * to fit inside that area. Sixel converts cells to pixels as described in
+         * {@link #width(int)}.
+         *
+         * @param width the width in cells
+         * @param height the height in cells
+         * @return these options
+         */
         public ImageOptions size(int width, int height) {
             this.width = width;
             this.height = height;
@@ -108,6 +139,40 @@ public interface TerminalGraphics {
             return this;
         }
 
+        /**
+         * Sets whether the cursor moves past the image after drawing it, as it does
+         * by default. With {@code false}, the cursor stays where it was, so text can
+         * be printed beside the image.
+         *
+         * <p>Kitty leaves the cursor in place itself. Other protocols save the cursor
+         * before the image and restore it after, which returns it to the same
+         * position on the screen, even if drawing the image scrolled the screen.</p>
+         *
+         * @param moveCursor {@code false} to leave the cursor where it was
+         * @return these options
+         * @since 4.8.0
+         */
+        public ImageOptions moveCursor(boolean moveCursor) {
+            this.moveCursor = moveCursor;
+            return this;
+        }
+
+        /**
+         * Sets the terminal's cell size, to turn sizes in cells into pixels where a
+         * protocol needs it. Without it, displaying an image uses
+         * {@link Terminal#getCellSize()}. Where that returns {@code null}, a caller that
+         * knows nothing else is reading input can get it from
+         * {@link Terminal#queryCellSize()}.
+         *
+         * @param cellSize the cell size in pixels
+         * @return these options
+         * @since 4.8.0
+         */
+        public ImageOptions cellSize(CellSize cellSize) {
+            this.cellSize = cellSize;
+            return this;
+        }
+
         // Getters
         public Integer getWidth() {
             return width;
@@ -123,6 +188,26 @@ public interface TerminalGraphics {
 
         public Boolean getInline() {
             return inline;
+        }
+
+        /**
+         * Returns whether the cursor moves past the image after drawing it.
+         *
+         * @return {@code false} if the cursor stays where it was
+         * @since 4.8.0
+         */
+        public Boolean getMoveCursor() {
+            return moveCursor;
+        }
+
+        /**
+         * Returns the cell size set with {@link #cellSize(CellSize)}.
+         *
+         * @return the cell size, or {@code null} if not set
+         * @since 4.8.0
+         */
+        public CellSize getCellSize() {
+            return cellSize;
         }
 
         public String getName() {

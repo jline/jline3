@@ -21,6 +21,7 @@ import java.util.Locale;
 import java.util.Set;
 import javax.imageio.ImageIO;
 
+import org.jline.terminal.CellSize;
 import org.jline.terminal.Terminal;
 
 /**
@@ -289,6 +290,21 @@ public class SixelGraphics implements TerminalGraphics {
 
         int newWidth = (int) (image.getWidth() * scale);
         int newHeight = (int) (image.getHeight() * scale);
+        return scaleImage(image, newWidth, newHeight);
+    }
+
+    /**
+     * Scales an image to the given size, with high-quality scaling.
+     *
+     * @param image the image to scale
+     * @param newWidth the new width in pixels, at least 1
+     * @param newHeight the new height in pixels, at least 1
+     * @return the scaled image, or the original image if it already has that size
+     */
+    private static BufferedImage scaleImage(BufferedImage image, int newWidth, int newHeight) {
+        if (image.getWidth() == newWidth && image.getHeight() == newHeight) {
+            return image;
+        }
 
         // Create a new image with transparency support if the original has it
         int imageType = image.getTransparency() == BufferedImage.OPAQUE
@@ -543,30 +559,25 @@ public class SixelGraphics implements TerminalGraphics {
         displayImageStatic(terminal, resizedImage);
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>A width or height in cells is converted to pixels with the options' cell size,
+     * or else {@link Terminal#getCellSize()}. If neither is known, it is treated as
+     * pixels.</p>
+     */
     @Override
     public void displayImage(Terminal terminal, BufferedImage image, TerminalGraphics.ImageOptions options)
             throws IOException {
-        BufferedImage processedImage = image;
-
-        // Apply size options if specified
-        if (options.getWidth() != null || options.getHeight() != null) {
-            int targetWidth = options.getWidth() != null ? options.getWidth() : image.getWidth();
-            int targetHeight = options.getHeight() != null ? options.getHeight() : image.getHeight();
-
-            if (options.getPreserveAspectRatio() != null && options.getPreserveAspectRatio()) {
-                // Calculate dimensions preserving aspect ratio
-                double aspectRatio = (double) image.getWidth() / image.getHeight();
-                if (options.getWidth() != null && options.getHeight() == null) {
-                    targetHeight = (int) (targetWidth / aspectRatio);
-                } else if (options.getHeight() != null && options.getWidth() == null) {
-                    targetWidth = (int) (targetHeight * aspectRatio);
-                }
-            }
-
-            processedImage = resizeImageIfNeeded(image, targetWidth, targetHeight);
+        if (!isSixelSupported(terminal)) {
+            throw new UnsupportedOperationException("Terminal does not support Sixel graphics");
         }
-
-        displayImageStatic(terminal, processedImage);
+        CellSize cellSize = options.getCellSize() != null ? options.getCellSize() : terminal.getCellSize();
+        terminal.writer().print(encode(sizeImage(image, options, cellSize), options));
+        if (!Boolean.FALSE.equals(options.getMoveCursor())) {
+            terminal.writer().println();
+        }
+        terminal.writer().flush();
     }
 
     @Override
@@ -588,29 +599,69 @@ public class SixelGraphics implements TerminalGraphics {
         displayImage(terminal, image, options);
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>A width or height in cells is converted to pixels with the options' cell size.
+     * Without one, it is treated as pixels.</p>
+     */
     @Override
     public String convertImage(BufferedImage image, TerminalGraphics.ImageOptions options) throws IOException {
-        BufferedImage processedImage = image;
+        return encode(sizeImage(image, options, options.getCellSize()), options);
+    }
 
-        // Apply size options if specified
-        if (options.getWidth() != null || options.getHeight() != null) {
-            int targetWidth = options.getWidth() != null ? options.getWidth() : image.getWidth();
-            int targetHeight = options.getHeight() != null ? options.getHeight() : image.getHeight();
+    /**
+     * Encodes an image as Sixel data, saving the cursor before it and restoring it
+     * after if the options leave the cursor in place.
+     *
+     * @param image the image, already sized
+     * @param options display options
+     * @return the Sixel sequence
+     * @throws IOException if an I/O error occurs
+     */
+    private static String encode(BufferedImage image, TerminalGraphics.ImageOptions options) throws IOException {
+        String sixel = convertToSixel(image);
+        return Boolean.FALSE.equals(options.getMoveCursor()) ? "\0337" + sixel + "\0338" : sixel;
+    }
 
-            if (options.getPreserveAspectRatio() != null && options.getPreserveAspectRatio()) {
-                // Calculate dimensions preserving aspect ratio
-                double aspectRatio = (double) image.getWidth() / image.getHeight();
-                if (options.getWidth() != null && options.getHeight() == null) {
-                    targetHeight = (int) (targetWidth / aspectRatio);
-                } else if (options.getHeight() != null && options.getWidth() == null) {
-                    targetWidth = (int) (targetHeight * aspectRatio);
-                }
-            }
-
-            processedImage = resizeImageIfNeeded(image, targetWidth, targetHeight);
+    /**
+     * Scales an image to the size the options give, in cells if the cell size is
+     * known and in pixels otherwise.
+     *
+     * <p>Preserving the aspect ratio, the image is scaled to the given width or height,
+     * or to fit inside both. Otherwise it is stretched to them.</p>
+     *
+     * @param image the image to size
+     * @param options display options
+     * @param cellSize the terminal's cell size, or {@code null} to treat sizes as pixels
+     * @return the sized image
+     */
+    static BufferedImage sizeImage(BufferedImage image, TerminalGraphics.ImageOptions options, CellSize cellSize) {
+        Integer width = options.getWidth();
+        Integer height = options.getHeight();
+        if (width == null && height == null) {
+            return image;
         }
-
-        return convertToSixel(processedImage);
+        int areaWidth = width == null ? 0 : width * (cellSize != null ? cellSize.getWidth() : 1);
+        int areaHeight = height == null ? 0 : height * (cellSize != null ? cellSize.getHeight() : 1);
+        int newWidth;
+        int newHeight;
+        if (Boolean.FALSE.equals(options.getPreserveAspectRatio())) {
+            newWidth = width != null ? areaWidth : image.getWidth();
+            newHeight = height != null ? areaHeight : image.getHeight();
+        } else {
+            double scale;
+            if (width != null && height != null) {
+                scale = Math.min((double) areaWidth / image.getWidth(), (double) areaHeight / image.getHeight());
+            } else if (width != null) {
+                scale = (double) areaWidth / image.getWidth();
+            } else {
+                scale = (double) areaHeight / image.getHeight();
+            }
+            newWidth = (int) Math.round(image.getWidth() * scale);
+            newHeight = (int) Math.round(image.getHeight() * scale);
+        }
+        return scaleImage(image, Math.max(1, newWidth), Math.max(1, newHeight));
     }
 
     /**

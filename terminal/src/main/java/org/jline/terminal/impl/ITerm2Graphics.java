@@ -191,7 +191,19 @@ public class ITerm2Graphics implements TerminalGraphics {
         result.append(base64Data);
         result.append(ITERM2_IMAGE_END);
 
-        return result.toString();
+        return keepCursor(result.toString(), options);
+    }
+
+    /**
+     * Saves the cursor before the image and restores it after, if the options leave
+     * the cursor in place.
+     *
+     * @param sequence the image sequence
+     * @param options display options
+     * @return the sequence to write
+     */
+    private static String keepCursor(String sequence, ImageOptions options) {
+        return Boolean.FALSE.equals(options.getMoveCursor()) ? "\0337" + sequence + "\0338" : sequence;
     }
 
     /**
@@ -263,7 +275,7 @@ public class ITerm2Graphics implements TerminalGraphics {
         result.append(base64Data);
         result.append(ITERM2_IMAGE_END);
 
-        return result.toString();
+        return keepCursor(result.toString(), options);
     }
 
     /**

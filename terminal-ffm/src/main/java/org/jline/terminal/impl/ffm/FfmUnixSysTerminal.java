@@ -13,6 +13,7 @@ import java.nio.charset.Charset;
 import java.util.function.IntUnaryOperator;
 
 import org.jline.terminal.Attributes;
+import org.jline.terminal.CellSize;
 import org.jline.terminal.Size;
 import org.jline.terminal.Sized;
 import org.jline.terminal.impl.AbstractUnixSysTerminal;
@@ -76,6 +77,11 @@ public class FfmUnixSysTerminal extends AbstractUnixSysTerminal {
     @Override
     protected Size doGetSize() {
         return CLibrary.getTerminalSize(outputFd);
+    }
+
+    @Override
+    public CellSize getCellSize() {
+        return CLibrary.getCellSize(outputFd);
     }
 
     @Override

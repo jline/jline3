@@ -64,6 +64,29 @@ TerminalGraphics.ImageOptions options = new TerminalGraphics.ImageOptions()
 TerminalGraphicsManager.displayImage(terminal, image, options);
 ```
 
+Width and height are in character cells. Given one, the other follows from the image's aspect ratio. Given both,
+the image fits inside that area unless `preserveAspectRatio(false)` stretches it. Sixel has no cell units, so it
+converts cells to pixels with the cell size from `ImageOptions.cellSize`, or else `Terminal.getCellSize()`, which
+reads it from the system where it reports one, as on Unix. Elsewhere, such as Windows, `Terminal.queryCellSize()`
+asks the terminal, which is safe only while nothing else reads input.
+
+### Text Beside an Image
+
+With `moveCursor(false)`, the cursor stays where it was after the image is drawn, so text can go beside it. Giving
+both a width and a height keeps the image inside a known area:
+
+```java
+// Make room first, so drawing the image never scrolls the screen
+terminal.writer().print("\n".repeat(6) + "\033[6A");
+TerminalGraphicsManager.displayImage(terminal, image, new TerminalGraphics.ImageOptions()
+    .size(12, 6)
+    .moveCursor(false));
+// Print text to the right of the image, then move below it
+terminal.writer().print("\033[14G" + "My App 1.0");
+terminal.writer().print("\033[6E");
+terminal.flush();
+```
+
 ## Protocol Detection
 
 JLine uses a combination of runtime and static detection to determine which graphics protocols are supported:

@@ -15,6 +15,7 @@ import java.util.Objects;
 import java.util.function.IntConsumer;
 
 import org.jline.terminal.Attributes;
+import org.jline.terminal.CellSize;
 import org.jline.terminal.Cursor;
 import org.jline.terminal.Size;
 import org.jline.terminal.Sized;
@@ -136,6 +137,15 @@ public abstract class AbstractPosixTerminal extends AbstractTerminal {
     @Override
     public Cursor getCursorPosition(IntConsumer discarded) {
         return CursorSupport.getCursorPosition(this, discarded);
+    }
+
+    @Override
+    public CellSize getCellSize() {
+        try {
+            return pty.getCellSize();
+        } catch (IOException e) {
+            return null;
+        }
     }
 
     @Override

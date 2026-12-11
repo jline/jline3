@@ -19,6 +19,7 @@ import java.util.Base64;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.imageio.ImageIO;
 
+import org.jline.terminal.CellSize;
 import org.jline.terminal.Terminal;
 
 /**
@@ -52,6 +53,10 @@ public class KittyGraphics implements TerminalGraphics {
 
     private static final String KITTY_GRAPHICS_START = "\033_G";
     private static final String KITTY_GRAPHICS_END = "\033\\";
+
+    /** The most base64 data one escape sequence may carry. */
+    static final int CHUNK_SIZE = 4096;
+
     private static final AtomicInteger imageIdCounter = new AtomicInteger(1);
 
     @Override
@@ -152,7 +157,8 @@ public class KittyGraphics implements TerminalGraphics {
 
     @Override
     public void displayImage(Terminal terminal, BufferedImage image, ImageOptions options) throws IOException {
-        String kittyData = convertImage(image, options);
+        CellSize cellSize = options.getCellSize() != null ? options.getCellSize() : terminal.getCellSize();
+        String kittyData = encode(image, options, cellSize, CHUNK_SIZE);
         terminal.writer().print(kittyData);
         terminal.writer().flush();
     }
@@ -185,131 +191,113 @@ public class KittyGraphics implements TerminalGraphics {
 
     @Override
     public String convertImage(BufferedImage image, ImageOptions options) throws IOException {
-        // Convert BufferedImage to PNG bytes
-        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        ImageIO.write(image, "PNG", baos);
-        byte[] imageBytes = baos.toByteArray();
-
-        // Encode to base64
-        String base64Data = Base64.getEncoder().encodeToString(imageBytes);
-
-        // Generate unique image ID
-        int imageId = imageIdCounter.getAndIncrement();
-
-        // Build control data
-        StringBuilder controlData = new StringBuilder();
-        controlData.append("a=T"); // action: transmit and display
-        controlData.append(",f=100"); // format: PNG
-        controlData.append(",i=").append(imageId); // image ID
-        controlData.append(",q=2"); // quiet mode: suppress responses
-
-        // Add dimensions if specified
-        if (options.getWidth() != null) {
-            controlData.append(",w=").append(options.getWidth());
-        }
-        if (options.getHeight() != null) {
-            controlData.append(",h=").append(options.getHeight());
-        }
-
-        // Add name if specified
-        if (options.getName() != null) {
-            controlData.append(",n=").append(base64Encode(options.getName()));
-        }
-
-        // For large images, we might need to chunk the data
-        // For now, we'll send it all at once
-        controlData.append(",m=0"); // more chunks: 0 = no more chunks
-
-        // Build the complete escape sequence
-        StringBuilder result = new StringBuilder();
-        result.append(KITTY_GRAPHICS_START);
-        result.append(controlData.toString());
-        result.append(";");
-        result.append(base64Data);
-        result.append(KITTY_GRAPHICS_END);
-
-        return result.toString();
+        return encode(image, options, options.getCellSize(), CHUNK_SIZE);
     }
 
     /**
-     * Converts an image with chunked transmission for large images.
-     * This method splits large base64 data into chunks to avoid terminal buffer limits.
+     * Converts an image, splitting its data into chunks of at most the given size.
+     * {@link #convertImage(BufferedImage, ImageOptions)} already splits it into chunks
+     * of {@value #CHUNK_SIZE} bytes, the most the protocol allows.
      *
      * @param image the image to convert
      * @param options display options
-     * @param chunkSize maximum size of each chunk (default: 4096)
+     * @param chunkSize maximum size of each chunk, rounded down to a multiple of 4
      * @return the complete Kitty graphics protocol sequence
      * @throws IOException if an I/O error occurs
      */
     public String convertImageChunked(BufferedImage image, ImageOptions options, int chunkSize) throws IOException {
-        // Convert BufferedImage to PNG bytes
+        return encode(image, options, options.getCellSize(), chunkSize);
+    }
+
+    /**
+     * Encodes an image as Kitty graphics escape sequences.
+     *
+     * <p>The base64 data is split into chunks: every chunk but the last has
+     * {@code m=1} and the last has {@code m=0}. Only the first chunk carries the
+     * image's keys; later chunks carry only {@code m} and {@code q}, as the protocol
+     * requires.</p>
+     *
+     * @param image the image to encode
+     * @param options display options
+     * @param cellSize the terminal's cell size, or {@code null} if unknown
+     * @param chunkSize maximum size of each chunk, rounded down to a multiple of 4
+     * @return the complete Kitty graphics protocol sequence
+     * @throws IOException if an I/O error occurs
+     */
+    private String encode(BufferedImage image, ImageOptions options, CellSize cellSize, int chunkSize)
+            throws IOException {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         ImageIO.write(image, "PNG", baos);
-        byte[] imageBytes = baos.toByteArray();
+        String base64Data = Base64.getEncoder().encodeToString(baos.toByteArray());
 
-        // Encode to base64
-        String base64Data = Base64.getEncoder().encodeToString(imageBytes);
+        StringBuilder controlData = new StringBuilder();
+        controlData.append("a=T"); // action: transmit and display
+        controlData.append(",f=100"); // format: PNG
+        controlData.append(",i=").append(imageIdCounter.getAndIncrement()); // image ID
+        controlData.append(",q=2"); // quiet mode: suppress responses
+        appendDisplaySize(controlData, image, options, cellSize);
+        if (Boolean.FALSE.equals(options.getMoveCursor())) {
+            controlData.append(",C=1"); // leave the cursor where it was
+        }
+        if (options.getName() != null) {
+            controlData.append(",n=").append(base64Encode(options.getName()));
+        }
 
-        // Generate unique image ID
-        int imageId = imageIdCounter.getAndIncrement();
-
+        // Chunks of base64 must hold whole groups of 4 characters.
+        int size = Math.max(4, chunkSize - chunkSize % 4);
         StringBuilder result = new StringBuilder();
-
-        // If data is small enough, send in one chunk
-        if (base64Data.length() <= chunkSize) {
-            return convertImage(image, options);
-        }
-
-        // Split into chunks
-        int totalChunks = (base64Data.length() + chunkSize - 1) / chunkSize;
-
-        for (int i = 0; i < totalChunks; i++) {
-            int start = i * chunkSize;
-            int end = Math.min(start + chunkSize, base64Data.length());
-            String chunk = base64Data.substring(start, end);
-
-            StringBuilder controlData = new StringBuilder();
-
-            if (i == 0) {
-                // First chunk: include all metadata
-                controlData.append("a=T"); // action: transmit and display
-                controlData.append(",f=100"); // format: PNG
-                controlData.append(",i=").append(imageId); // image ID
-                controlData.append(",q=2"); // quiet mode: suppress responses
-
-                // Add dimensions if specified
-                if (options.getWidth() != null) {
-                    controlData.append(",w=").append(options.getWidth());
-                }
-                if (options.getHeight() != null) {
-                    controlData.append(",h=").append(options.getHeight());
-                }
-
-                // Add name if specified
-                if (options.getName() != null) {
-                    controlData.append(",n=").append(base64Encode(options.getName()));
-                }
-            } else {
-                // Subsequent chunks: only image ID and more flag
-                controlData.append("i=").append(imageId);
-            }
-
-            // Set more chunks flag
-            if (i < totalChunks - 1) {
-                controlData.append(",m=1"); // more chunks coming
-            } else {
-                controlData.append(",m=0"); // last chunk
-            }
-
-            // Build chunk sequence
+        int start = 0;
+        do {
+            int end = Math.min(start + size, base64Data.length());
+            boolean more = end < base64Data.length();
             result.append(KITTY_GRAPHICS_START);
-            result.append(controlData.toString());
-            result.append(";");
-            result.append(chunk);
+            if (start == 0) {
+                result.append(controlData).append(',');
+            }
+            result.append("m=").append(more ? 1 : 0);
+            if (start > 0) {
+                result.append(",q=2");
+            }
+            result.append(';');
+            result.append(base64Data, start, end);
             result.append(KITTY_GRAPHICS_END);
-        }
-
+            start = end;
+        } while (start < base64Data.length());
         return result.toString();
+    }
+
+    /**
+     * Appends the display size in cells: {@code c} for columns and {@code r} for rows.
+     * Given only one, the terminal computes the other from the image's aspect ratio.
+     * Given both while preserving the aspect ratio, only the one that limits the image
+     * is sent, so it fits inside the area. That needs the cell size; without it, both
+     * are sent and the image fills the area.
+     */
+    private static void appendDisplaySize(
+            StringBuilder controlData, BufferedImage image, ImageOptions options, CellSize cellSize) {
+        Integer columns = options.getWidth();
+        Integer rows = options.getHeight();
+        if (fitsInArea(options) && cellSize != null) {
+            double areaRatio = (double) (columns * cellSize.getWidth()) / (rows * cellSize.getHeight());
+            double imageRatio = (double) image.getWidth() / image.getHeight();
+            if (imageRatio > areaRatio) {
+                rows = null;
+            } else {
+                columns = null;
+            }
+        }
+        if (columns != null) {
+            controlData.append(",c=").append(columns);
+        }
+        if (rows != null) {
+            controlData.append(",r=").append(rows);
+        }
+    }
+
+    private static boolean fitsInArea(ImageOptions options) {
+        return options.getWidth() != null
+                && options.getHeight() != null
+                && !Boolean.FALSE.equals(options.getPreserveAspectRatio());
     }
 
     /**
