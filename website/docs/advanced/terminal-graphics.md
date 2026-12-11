@@ -64,9 +64,10 @@ TerminalGraphics.ImageOptions options = new TerminalGraphics.ImageOptions()
 TerminalGraphicsManager.displayImage(terminal, image, options);
 ```
 
-Width and height are in character cells. Given one, the other follows from the image's aspect ratio. Given both,
-the image fits inside that area unless `preserveAspectRatio(false)` stretches it. Sixel has no cell units, so it
-converts cells to pixels with the cell size from `ImageOptions.cellSize`, or else `Terminal.getCellSize()`, which
+Width and height are in character cells. Given one, the other follows from the image's aspect ratio. Given both, the
+image fits inside that area unless `preserveAspectRatio(false)` stretches it. Kitty needs the cell size to fit the
+image: without one, it fills the area, so give only one dimension to keep the aspect ratio. Sixel has no cell units, so
+it converts cells to pixels with the cell size from `ImageOptions.cellSize`, or else `Terminal.getCellSize()`, which
 reads it from the system where it reports one, as on Unix. If neither is known, Sixel treats the sizes as pixels.
 Elsewhere, such as Windows, `Terminal.queryCellSize()` asks the terminal, which is safe only while nothing else reads
 input. It doesn't store the answer, so pass it in with `ImageOptions.cellSize`.

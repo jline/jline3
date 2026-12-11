@@ -111,7 +111,9 @@ public interface TerminalGraphics {
         /**
          * Sets the width and height to draw the image at, in character cells. With
          * {@link #preserveAspectRatio(boolean)} on, the default, the image is scaled
-         * to fit inside that area. Sixel converts cells to pixels as described in
+         * to fit inside that area. Kitty needs the cell size for that, from
+         * {@link #cellSize(CellSize)} or {@link Terminal#getCellSize()}; without it,
+         * Kitty fills the area. Sixel converts cells to pixels as described in
          * {@link #width(int)}.
          *
          * @param width the width in cells
