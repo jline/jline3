@@ -14,6 +14,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 
 import org.jline.terminal.Attributes;
+import org.jline.terminal.CellSize;
 import org.jline.terminal.Size;
 import org.jline.terminal.Sized;
 
@@ -151,6 +152,18 @@ public interface Pty extends Closeable {
      * @see org.jline.terminal.Sized
      */
     void setSize(Sized size) throws IOException;
+
+    /**
+     * Returns the size of one character cell in pixels, from the window size in
+     * pixels if the system reports it.
+     *
+     * @return the cell size, or {@code null} if the system doesn't report one
+     * @throws IOException if an I/O error occurs
+     * @since 4.8.0
+     */
+    default CellSize getCellSize() throws IOException {
+        return null;
+    }
 
     /**
      * Returns the system stream associated with this PTY, if any.

@@ -14,9 +14,12 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
+import java.util.Random;
 
+import org.jline.terminal.CellSize;
 import org.jline.terminal.Terminal;
 import org.jline.terminal.TerminalBuilder;
 import org.junit.jupiter.api.BeforeEach;
@@ -362,6 +365,219 @@ class TerminalGraphicsTest {
         String sequence = kitty.convertImageChunked(testImage, options, 512);
 
         assertFalse(sequence.contains("\033]0;"), "image name must not inject an OSC into the emitted sequence");
+    }
+
+    @Test
+    void testKittySizesInCells() throws IOException {
+        KittyGraphics kitty = new KittyGraphics();
+
+        String width = kitty.convertImage(testImage, new TerminalGraphics.ImageOptions().width(10));
+        String height = kitty.convertImage(testImage, new TerminalGraphics.ImageOptions().height(6));
+
+        assertTrue(width.contains(",c=10"), width);
+        assertFalse(width.contains(",r="), width);
+        assertFalse(width.contains(",w="), "w= selects a source rectangle in pixels, so it must not be sent");
+        assertTrue(height.contains(",r=6"), height);
+        assertFalse(height.contains(",c="), height);
+        assertFalse(height.contains(",h="), "h= selects a source rectangle in pixels, so it must not be sent");
+    }
+
+    @Test
+    void testKittyFitsInsideAreaWithCellSize() throws IOException {
+        KittyGraphics kitty = new KittyGraphics();
+        TerminalGraphics.ImageOptions options =
+                new TerminalGraphics.ImageOptions().size(40, 6).cellSize(CellSize.of(8, 16));
+
+        // A square image in 40x6 cells of 8x16 pixels (320x96) is limited by the rows.
+        String fit = kitty.convertImage(testImage, options);
+
+        assertTrue(fit.contains(",r=6"), fit);
+        assertFalse(fit.contains(",c="), fit);
+    }
+
+    @Test
+    void testKittyDisplayUsesTerminalCellSize() throws IOException {
+        KittyGraphics kitty = new KittyGraphics();
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        Terminal terminal = terminalWithCellSize(CellSize.of(8, 16), output);
+
+        kitty.displayImage(terminal, testImage, new TerminalGraphics.ImageOptions().size(40, 6));
+
+        String sequence = output.toString(StandardCharsets.UTF_8);
+        assertTrue(sequence.contains(",r=6"), sequence);
+        assertFalse(sequence.contains(",c="), sequence);
+    }
+
+    @Test
+    void testKittyFillsAreaWithoutCellSize() throws IOException {
+        KittyGraphics kitty = new KittyGraphics();
+
+        String filled = kitty.convertImage(testImage, new TerminalGraphics.ImageOptions().size(40, 6));
+
+        assertTrue(filled.contains(",c=40,r=6"), filled);
+    }
+
+    @Test
+    void testKittyStretchesWithoutPreservingAspectRatio() throws IOException {
+        KittyGraphics kitty = new KittyGraphics();
+        TerminalGraphics.ImageOptions options = new TerminalGraphics.ImageOptions()
+                .size(40, 6)
+                .preserveAspectRatio(false)
+                .cellSize(CellSize.of(8, 16));
+
+        String stretched = kitty.convertImage(testImage, options);
+
+        assertTrue(stretched.contains(",c=40,r=6"), stretched);
+    }
+
+    @Test
+    void testKittyLeavesCursorInPlace() throws IOException {
+        KittyGraphics kitty = new KittyGraphics();
+
+        String kept = kitty.convertImage(testImage, new TerminalGraphics.ImageOptions().moveCursor(false));
+        String moved = kitty.convertImage(testImage, new TerminalGraphics.ImageOptions());
+
+        assertTrue(kept.contains(",C=1"), kept);
+        assertFalse(moved.contains("C=1"), moved);
+    }
+
+    @Test
+    void testKittySplitsDataIntoChunks() throws IOException {
+        KittyGraphics kitty = new KittyGraphics();
+
+        String sequence = kitty.convertImage(noiseImage(200, 200), new TerminalGraphics.ImageOptions());
+
+        String[] chunks = sequence.split("\033\\\\");
+        assertTrue(chunks.length > 1, "a large image must be sent in several chunks");
+        for (int i = 0; i < chunks.length; i++) {
+            assertTrue(chunks[i].startsWith("\033_G"), chunks[i]);
+            String body = chunks[i].substring(3);
+            String keys = body.substring(0, body.indexOf(';'));
+            String data = body.substring(body.indexOf(';') + 1);
+            assertTrue(data.length() <= KittyGraphics.CHUNK_SIZE, "chunk " + i + " is too large");
+            boolean last = i == chunks.length - 1;
+            if (!last) {
+                assertEquals(0, data.length() % 4, "chunk " + i + " must hold whole base64 groups");
+            }
+            if (i == 0) {
+                assertTrue(keys.startsWith("a=T,"), keys);
+                assertTrue(keys.endsWith(",m=1"), keys);
+            } else {
+                assertEquals(last ? "m=0,q=2" : "m=1,q=2", keys, "later chunks carry only m and q");
+            }
+        }
+    }
+
+    @Test
+    void testKittySmallImageIsOneChunk() throws IOException {
+        KittyGraphics kitty = new KittyGraphics();
+
+        String sequence = kitty.convertImage(
+                new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB), new TerminalGraphics.ImageOptions());
+
+        assertEquals(sequence.length() - 2, sequence.indexOf("\033\\"), "one sequence only");
+        assertTrue(sequence.contains(",m=0;"), sequence);
+    }
+
+    @Test
+    void testSixelSizesInCells() {
+        TerminalGraphics.ImageOptions options = new TerminalGraphics.ImageOptions().height(6);
+
+        BufferedImage sized = SixelGraphics.sizeImage(testImage, options, CellSize.of(8, 16));
+
+        assertEquals(96, sized.getHeight());
+        assertEquals(96, sized.getWidth());
+    }
+
+    @Test
+    void testSixelFitsInsideArea() {
+        TerminalGraphics.ImageOptions options = new TerminalGraphics.ImageOptions().size(40, 6);
+
+        BufferedImage sized = SixelGraphics.sizeImage(testImage, options, CellSize.of(8, 16));
+
+        assertEquals(96, sized.getWidth());
+        assertEquals(96, sized.getHeight());
+    }
+
+    @Test
+    void testSixelStretchesWithoutPreservingAspectRatio() {
+        TerminalGraphics.ImageOptions options =
+                new TerminalGraphics.ImageOptions().size(40, 6).preserveAspectRatio(false);
+
+        BufferedImage sized = SixelGraphics.sizeImage(testImage, options, CellSize.of(8, 16));
+
+        assertEquals(320, sized.getWidth());
+        assertEquals(96, sized.getHeight());
+    }
+
+    @Test
+    void testSixelTreatsSizeAsPixelsWithoutCellSize() {
+        TerminalGraphics.ImageOptions options = new TerminalGraphics.ImageOptions().width(50);
+
+        BufferedImage sized = SixelGraphics.sizeImage(testImage, options, null);
+
+        assertEquals(50, sized.getWidth());
+        assertEquals(50, sized.getHeight());
+    }
+
+    @Test
+    void testSixelSizedImageIsNotCappedAgain() throws IOException {
+        SixelGraphics sixel = new SixelGraphics();
+        TerminalGraphics.ImageOptions options = new TerminalGraphics.ImageOptions()
+                .size(100, 40)
+                .preserveAspectRatio(false)
+                .cellSize(CellSize.of(8, 16));
+
+        String sequence = sixel.convertImage(testImage, options);
+
+        // 640 pixels make 107 bands of 6, separated by graphics new lines.
+        long newLines = sequence.chars().filter(c -> c == '-').count();
+        assertTrue(newLines >= 106, "the requested 640 pixel height must not be capped, got " + newLines + " bands");
+    }
+
+    @Test
+    void testSixelNarrowSizedImageEncodes() throws IOException {
+        SixelGraphics sixel = new SixelGraphics();
+        TerminalGraphics.ImageOptions options = new TerminalGraphics.ImageOptions()
+                .height(40)
+                .preserveAspectRatio(false)
+                .cellSize(CellSize.of(8, 16));
+
+        assertNotNull(sixel.convertImage(new BufferedImage(1, 10, BufferedImage.TYPE_INT_RGB), options));
+    }
+
+    @Test
+    void testSixelAndITerm2RestoreCursor() throws IOException {
+        TerminalGraphics.ImageOptions options = new TerminalGraphics.ImageOptions().moveCursor(false);
+
+        for (TerminalGraphics graphics : new TerminalGraphics[] {new SixelGraphics(), new ITerm2Graphics()}) {
+            String sequence = graphics.convertImage(testImage, options);
+            assertTrue(sequence.startsWith("\0337"), graphics.getProtocol() + " must save the cursor first");
+            assertTrue(sequence.endsWith("\0338"), graphics.getProtocol() + " must restore the cursor last");
+            String moved = graphics.convertImage(testImage, new TerminalGraphics.ImageOptions());
+            assertFalse(moved.startsWith("\0337"), graphics.getProtocol() + " must not save the cursor by default");
+        }
+    }
+
+    private static Terminal terminalWithCellSize(CellSize cellSize, ByteArrayOutputStream output) throws IOException {
+        return new LineDisciplineTerminal("test", "xterm-256color", output, StandardCharsets.UTF_8) {
+            @Override
+            public CellSize getCellSize() {
+                return cellSize;
+            }
+        };
+    }
+
+    /** An image that compresses poorly, so its data needs several chunks. */
+    private static BufferedImage noiseImage(int width, int height) {
+        BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        Random random = new Random(42);
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                image.setRGB(x, y, random.nextInt(0x1000000));
+            }
+        }
+        return image;
     }
 
     @Test

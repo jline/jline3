@@ -19,6 +19,7 @@ import java.util.function.IntUnaryOperator;
 import org.jline.nativ.CLibrary;
 import org.jline.nativ.Kernel32;
 import org.jline.terminal.Attributes;
+import org.jline.terminal.CellSize;
 import org.jline.terminal.Size;
 import org.jline.terminal.Sized;
 import org.jline.terminal.impl.AbstractPty;
@@ -173,6 +174,29 @@ public abstract class JniNativePty extends AbstractPty implements Pty {
             throw new IOException("Error calling ioctl(TIOCGWINSZ): return code is " + res);
         }
         return Size.of(sz.ws_col, sz.ws_row);
+    }
+
+    @Override
+    public CellSize getCellSize() {
+        return getCellSize(slave);
+    }
+
+    /**
+     * Returns the cell size from the window size of the given file descriptor.
+     *
+     * @param fd the terminal's file descriptor
+     * @return the cell size, or {@code null} if the system doesn't report one
+     */
+    static CellSize getCellSize(int fd) {
+        CLibrary.WinSize sz = new CLibrary.WinSize();
+        if (CLibrary.ioctl(fd, CLibrary.TIOCGWINSZ, sz) != 0) {
+            return null;
+        }
+        return CellSize.fromWindowSize(
+                Short.toUnsignedInt(sz.ws_col),
+                Short.toUnsignedInt(sz.ws_row),
+                Short.toUnsignedInt(sz.ws_xpixel),
+                Short.toUnsignedInt(sz.ws_ypixel));
     }
 
     @Override

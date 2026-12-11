@@ -23,14 +23,18 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 import java.util.function.UnaryOperator;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.jline.terminal.Attributes;
 import org.jline.terminal.Attributes.ControlChar;
 import org.jline.terminal.Attributes.InputFlag;
 import org.jline.terminal.Attributes.LocalFlag;
+import org.jline.terminal.CellSize;
 import org.jline.terminal.Cursor;
 import org.jline.terminal.MouseEvent;
 import org.jline.terminal.TerminalBuilder;
@@ -104,6 +108,12 @@ public abstract class AbstractTerminal implements TerminalExt {
     protected Runnable onClose;
     protected MouseTracking currentMouseTracking = MouseTracking.Off;
     protected volatile boolean closed = false;
+
+    /** Held while a query writes to the terminal and reads its reply. */
+    private final Object terminalQueryLock = new Object();
+
+    /** A cell size report: {@code CSI 6 ; height ; width t}. */
+    private static final Pattern CELL_SIZE_REPORT = Pattern.compile("\033\\[6;(\\d{1,5});(\\d{1,5})t");
 
     // ---- Mode probe results ----
     private final EnumMap<Mode, ProbeResult> modeProbeResults = new EnumMap<>(Mode.class);
@@ -556,27 +566,8 @@ public abstract class AbstractTerminal implements TerminalExt {
                     return;
                 }
 
-                long probeTimeout = getLongProperty(TerminalBuilder.PROP_PROBE_TIMEOUT, 200);
-                long drainTimeout = getLongProperty(TerminalBuilder.PROP_DRAIN_TIMEOUT, 25);
-
-                Attributes prev = getAttributes();
-                Attributes probeAttrs = new Attributes(prev);
-                probeAttrs.setLocalFlags(EnumSet.of(LocalFlag.ICANON, LocalFlag.ECHO), false);
-                probeAttrs.setControlChar(ControlChar.VMIN, 0);
-                probeAttrs.setControlChar(ControlChar.VTIME, 0);
-                setAttributes(probeAttrs);
-
-                if (hasPollSupport()) {
-                    // poll(2) guarantees that read timeouts are enforced even on
-                    // PTY fds, so we can probe synchronously without a daemon thread.
-                    try {
-                        probeModes();
-                    } finally {
-                        drainInput(reader(), drainTimeout, -1);
-                        setAttributes(prev);
-                    }
-                } else {
-                    probeWithDaemonThread(prev, probeTimeout, drainTimeout);
+                if (!runTerminalQuery(this::probeModes)) {
+                    modeProbeResults.clear();
                 }
             } finally {
                 modesProbed = true;
@@ -585,17 +576,58 @@ public abstract class AbstractTerminal implements TerminalExt {
     }
 
     /**
-     * Runs the mode probe on a daemon thread with a hard deadline, for terminals
+     * Runs a query that writes to the terminal and reads the reply, with echo and
+     * canonical mode turned off, then drains leftover input and restores the
+     * attributes.
+     *
+     * <p>Queries run one at a time. Without poll(2) support, the query runs on a
+     * daemon thread with a hard deadline (see {@link #runOnDaemonThread}).</p>
+     *
+     * @param query writes the query and reads the reply
+     * @return {@code true} if the query finished, {@code false} if it timed out
+     */
+    private boolean runTerminalQuery(Runnable query) {
+        synchronized (terminalQueryLock) {
+            long probeTimeout = getLongProperty(TerminalBuilder.PROP_PROBE_TIMEOUT, 200);
+            long drainTimeout = getLongProperty(TerminalBuilder.PROP_DRAIN_TIMEOUT, 25);
+
+            Attributes prev = getAttributes();
+            Attributes probeAttrs = new Attributes(prev);
+            probeAttrs.setLocalFlags(EnumSet.of(LocalFlag.ICANON, LocalFlag.ECHO), false);
+            probeAttrs.setControlChar(ControlChar.VMIN, 0);
+            probeAttrs.setControlChar(ControlChar.VTIME, 0);
+            setAttributes(probeAttrs);
+
+            if (hasPollSupport()) {
+                // poll(2) guarantees that read timeouts are enforced even on
+                // PTY fds, so we can query synchronously without a daemon thread.
+                try {
+                    query.run();
+                    return true;
+                } finally {
+                    drainInput(reader(), drainTimeout, -1);
+                    setAttributes(prev);
+                }
+            } else {
+                return runOnDaemonThread(query, prev, probeTimeout, drainTimeout);
+            }
+        }
+    }
+
+    /**
+     * Runs a terminal query on a daemon thread with a hard deadline, for terminals
      * without poll(2) support where native read() may block despite VMIN=0/VTIME=0
      * (see <a href="https://github.com/jline/jline3/issues/2209">#2209</a>).
+     *
+     * @return {@code true} if the query finished, {@code false} if it timed out
      */
-    private void probeWithDaemonThread(Attributes prev, long probeTimeout, long drainTimeout) {
+    private boolean runOnDaemonThread(Runnable query, Attributes prev, long probeTimeout, long drainTimeout) {
         long hardDeadline = saturatingAdd(probeTimeout, drainTimeout, 500);
         AtomicBoolean probeCompleted = new AtomicBoolean(false);
         Thread probeThread = new Thread(
                 () -> {
                     try {
-                        probeModes();
+                        query.run();
                         if (!Thread.currentThread().isInterrupted()) {
                             probeCompleted.set(true);
                         }
@@ -616,12 +648,51 @@ public abstract class AbstractTerminal implements TerminalExt {
         }
         if (!probeCompleted.get()) {
             probeThread.interrupt();
-            modeProbeResults.clear();
             setAttributes(prev);
             if (probeThread.isAlive()) {
                 Log.debug(
                         "Terminal probe timed out on " + getName() + " — native read may be stuck on a PTY fd (#2209)");
             }
+            return false;
+        }
+        return true;
+    }
+
+    @Override
+    public CellSize queryCellSize() {
+        if (TYPE_DUMB.equals(type) || TYPE_DUMB_COLOR.equals(type)) {
+            return null;
+        }
+        AtomicReference<CellSize> reply = new AtomicReference<>();
+        boolean completed = runTerminalQuery(() -> {
+            // DA1 follows as a sentinel, so a terminal that doesn't answer CSI 16 t
+            // still ends the read without waiting for the timeout.
+            writer().write("\033[16t\033[c");
+            writer().flush();
+            String response = readTerminalResponse();
+            reply.set(response != null ? parseCellSize(response) : null);
+        });
+        return completed ? reply.get() : null;
+    }
+
+    /**
+     * Parses a cell size report ({@code CSI 6 ; height ; width t}) from a
+     * terminal response.
+     *
+     * @param response the raw terminal response
+     * @return the cell size, or {@code null} if the response has no valid report
+     */
+    static CellSize parseCellSize(String response) {
+        Matcher matcher = CELL_SIZE_REPORT.matcher(response);
+        if (!matcher.find()) {
+            return null;
+        }
+        try {
+            int height = Integer.parseInt(matcher.group(1));
+            int width = Integer.parseInt(matcher.group(2));
+            return width > 0 && height > 0 ? CellSize.of(width, height) : null;
+        } catch (NumberFormatException e) {
+            return null;
         }
     }
 

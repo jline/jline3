@@ -1049,6 +1049,42 @@ public interface Terminal extends Closeable, Flushable, Sized {
      */
     Cursor getCursorPosition(IntConsumer discarded);
 
+    /**
+     * Returns the size of one character cell in pixels, if the system reports it.
+     *
+     * <p>
+     * The size comes from the system's window size in pixels, which POSIX terminals
+     * usually report. This never queries the terminal, so it is safe to call at any
+     * time. Where the system doesn't report it, as on Windows, use
+     * {@link #queryCellSize()}.
+     * </p>
+     *
+     * @return the cell size, or {@code null} if the system doesn't report it
+     * @see #queryCellSize()
+     * @since 4.8.0
+     */
+    default CellSize getCellSize() {
+        return null;
+    }
+
+    /**
+     * Asks the terminal for the size of one character cell in pixels.
+     *
+     * <p>
+     * This writes {@code CSI 16 t} and reads the reply from the input stream, so call it
+     * only while nothing else is reading the terminal's input, such as a
+     * {@code LineReader} waiting for a line. Prefer {@link #getCellSize()} when it
+     * returns a size, since it doesn't query the terminal.
+     * </p>
+     *
+     * @return the cell size, or {@code null} if the terminal doesn't report it
+     * @see #getCellSize()
+     * @since 4.8.0
+     */
+    default CellSize queryCellSize() {
+        return null;
+    }
+
     //
     // Mouse support
     //

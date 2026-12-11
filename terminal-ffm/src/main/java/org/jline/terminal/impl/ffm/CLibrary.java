@@ -29,6 +29,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.jline.terminal.Attributes;
+import org.jline.terminal.CellSize;
 import org.jline.terminal.Size;
 import org.jline.terminal.Sized;
 import org.jline.terminal.impl.TermiosData;
@@ -48,15 +49,19 @@ class CLibrary {
         static final GroupLayout LAYOUT;
         private static final VarHandle ws_col;
         private static final VarHandle ws_row;
+        private static final VarHandle ws_xpixel;
+        private static final VarHandle ws_ypixel;
 
         static {
             LAYOUT = MemoryLayout.structLayout(
                     ValueLayout.JAVA_SHORT.withName("ws_row"),
                     ValueLayout.JAVA_SHORT.withName("ws_col"),
-                    ValueLayout.JAVA_SHORT,
-                    ValueLayout.JAVA_SHORT);
+                    ValueLayout.JAVA_SHORT.withName("ws_xpixel"),
+                    ValueLayout.JAVA_SHORT.withName("ws_ypixel"));
             ws_row = FfmTerminalProvider.lookupVarHandle(LAYOUT, MemoryLayout.PathElement.groupElement("ws_row"));
             ws_col = FfmTerminalProvider.lookupVarHandle(LAYOUT, MemoryLayout.PathElement.groupElement("ws_col"));
+            ws_xpixel = FfmTerminalProvider.lookupVarHandle(LAYOUT, MemoryLayout.PathElement.groupElement("ws_xpixel"));
+            ws_ypixel = FfmTerminalProvider.lookupVarHandle(LAYOUT, MemoryLayout.PathElement.groupElement("ws_ypixel"));
         }
 
         private final MemorySegment seg;
@@ -89,6 +94,14 @@ class CLibrary {
 
         void ws_row(short row) {
             ws_row.set(seg, row);
+        }
+
+        short ws_xpixel() {
+            return (short) ws_xpixel.get(seg);
+        }
+
+        short ws_ypixel() {
+            return (short) ws_ypixel.get(seg);
         }
     }
 
@@ -648,6 +661,23 @@ class CLibrary {
             throw e;
         } catch (Throwable e) {
             throw new RuntimeException("Unable to call ioctl(TIOCGWINSZ)", e);
+        }
+    }
+
+    static CellSize getCellSize(int fd) {
+        try (Arena arena = Arena.ofConfined()) {
+            winsize ws = new winsize(arena);
+            int res = (int) SysHandles.ioctl.invoke(fd, (long) TIOCGWINSZ, ws.segment());
+            if (res != 0) {
+                return null;
+            }
+            return CellSize.fromWindowSize(
+                    Short.toUnsignedInt(ws.ws_col()),
+                    Short.toUnsignedInt(ws.ws_row()),
+                    Short.toUnsignedInt(ws.ws_xpixel()),
+                    Short.toUnsignedInt(ws.ws_ypixel()));
+        } catch (Throwable e) {
+            return null;
         }
     }
 

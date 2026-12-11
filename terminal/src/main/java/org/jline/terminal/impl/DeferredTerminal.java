@@ -27,6 +27,7 @@ import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 
 import org.jline.terminal.Attributes;
+import org.jline.terminal.CellSize;
 import org.jline.terminal.Cursor;
 import org.jline.terminal.MouseEvent;
 import org.jline.terminal.Size;
@@ -500,6 +501,16 @@ public class DeferredTerminal implements TerminalExt {
     @Override
     public Cursor getCursorPosition(IntConsumer discarded) {
         return terminal().getCursorPosition(discarded);
+    }
+
+    @Override
+    public CellSize getCellSize() {
+        return terminal().getCellSize();
+    }
+
+    @Override
+    public CellSize queryCellSize() {
+        return terminal().queryCellSize();
     }
 
     @Override

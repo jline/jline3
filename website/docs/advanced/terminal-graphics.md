@@ -64,6 +64,37 @@ TerminalGraphics.ImageOptions options = new TerminalGraphics.ImageOptions()
 TerminalGraphicsManager.displayImage(terminal, image, options);
 ```
 
+Width and height are in character cells. Given one, the other follows from the image's aspect ratio. Given both, the
+image fits inside that area unless `preserveAspectRatio(false)` stretches it. Kitty needs the cell size to fit the
+image: without one, it fills the area, so give only one dimension to keep the aspect ratio. Sixel has no cell units, so
+it converts cells to pixels with the cell size from `ImageOptions.cellSize`, or else `Terminal.getCellSize()`, which
+reads it from the system where it reports one, as on Unix. If neither is known, Sixel treats the sizes as pixels.
+Elsewhere, such as Windows, `Terminal.queryCellSize()` asks the terminal, which is safe only while nothing else reads
+input. It doesn't store the answer, so pass it in with `ImageOptions.cellSize`.
+
+### Text Beside an Image
+
+With `moveCursor(false)`, the cursor stays where it was after the image is drawn, so text can go beside it. Giving
+both a width and a height keeps the image inside a known area:
+
+```java
+CellSize cellSize = terminal.getCellSize();
+if (cellSize == null) {
+    // Nothing else reads input yet, so asking the terminal is safe
+    cellSize = terminal.queryCellSize();
+}
+// Make room first, so drawing the image never scrolls the screen
+terminal.writer().print("\n".repeat(6) + "\033[6A");
+TerminalGraphicsManager.displayImage(terminal, image, new TerminalGraphics.ImageOptions()
+    .size(12, 6)
+    .cellSize(cellSize) // null if unknown: Sixel then treats sizes as pixels
+    .moveCursor(false));
+// Print text to the right of the image, then move below it
+terminal.writer().print("\033[14G" + "My App 1.0");
+terminal.writer().print("\033[6E");
+terminal.flush();
+```
+
 ## Protocol Detection
 
 JLine uses a combination of runtime and static detection to determine which graphics protocols are supported:
