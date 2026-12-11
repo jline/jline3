@@ -1346,6 +1346,20 @@ public interface Terminal extends Closeable, Flushable, Sized {
          */
         SIXEL(-1),
         /**
+         * <a href="https://sw.kovidgoyal.net/kitty/graphics-protocol/">Kitty
+         * graphics protocol</a>.
+         *
+         * <p>Support for images sent inside the escape sequence ({@code t=d}),
+         * as {@code KittyGraphics} sends them. Probed with a graphics query that
+         * only asks whether the terminal accepts such an image
+         * ({@code ESC _ G i=31,s=1,v=1,a=q,t=d,f=24;AAAA ESC \}), which a
+         * supporting terminal answers with {@code ESC _ G i=31;OK ESC \}.
+         * Not sent to terminal types that can't show images.</p>
+         *
+         * @since 4.8.0
+         */
+        KITTY_GRAPHICS(-2),
+        /**
          * <a href="https://sw.kovidgoyal.net/kitty/keyboard-protocol/">Kitty
          * Keyboard Protocol</a>.
          *

@@ -121,6 +121,9 @@ public abstract class AbstractTerminal implements TerminalExt {
     /** CSI prefix for DEC private mode sequences ({@code ESC [ ?}). */
     static final String CSI_DEC = "\033[?";
 
+    /** Image ID of the Kitty graphics query in the batch mode probe. */
+    static final int KITTY_GRAPHICS_QUERY_ID = 31;
+
     /** Result of a terminal mode probe. */
     enum ProbeResult {
         /** Mode is supported (DECRPM Ps = 1, 2, or 3; or DA1/protocol-specific positive). */
@@ -631,9 +634,10 @@ public abstract class AbstractTerminal implements TerminalExt {
      *
      * <p>DEC private modes (those with {@code mode() > 0}) are queried
      * via DECRQM ({@code CSI ? Pd $ p}). The Kitty Keyboard Protocol
-     * ({@code mode() == 0}) is queried via {@code CSI ? u}. The query
-     * takes the form:
-     * {@code CSI ? u  CSI ? 2026 $ p  CSI ? 2027 $ p  CSI ? 2048 $ p  CSI c}
+     * ({@code mode() == 0}) is queried via {@code CSI ? u}, and Kitty
+     * graphics via {@link #kittyGraphicsQuery(int)}, except for terminal types
+     * that can't show images. The query takes the form:
+     * {@code CSI ? u  CSI ? 2026 $ p  CSI ? 2027 $ p  CSI ? 2048 $ p  APC G … ST  CSI c}
      * </p>
      *
      * <p>DA1 is near-universally supported, so its response acts as a
@@ -650,6 +654,9 @@ public abstract class AbstractTerminal implements TerminalExt {
                 query.append(CSI_DEC).append(m.mode()).append("$p");
             }
         }
+        if (mayShowImages()) {
+            query.append(kittyGraphicsQuery(KITTY_GRAPHICS_QUERY_ID)); // Kitty graphics query
+        }
         query.append("\033[c"); // DA1 sentinel
         writer().write(query.toString());
         writer().flush();
@@ -662,7 +669,13 @@ public abstract class AbstractTerminal implements TerminalExt {
 
         // Parse responses for each mode
         for (Mode m : Mode.values()) {
-            if (m == Mode.SIXEL) {
+            if (m == Mode.KITTY_GRAPHICS) {
+                modeProbeResults.put(
+                        m,
+                        parseKittyGraphicsReply(response, KITTY_GRAPHICS_QUERY_ID)
+                                ? ProbeResult.SUPPORTED
+                                : ProbeResult.NOT_SUPPORTED);
+            } else if (m == Mode.SIXEL) {
                 // DA1 attribute 4 indicates Sixel support
                 modeProbeResults.put(
                         m, parseSixelFromDa1(response) ? ProbeResult.SUPPORTED : ProbeResult.NOT_SUPPORTED);
@@ -674,6 +687,49 @@ public abstract class AbstractTerminal implements TerminalExt {
                 // DECRPM: CSI ? mode ; Ps $ y
                 modeProbeResults.put(m, parseDecrpm(response, m.mode()));
             }
+        }
+    }
+
+    /**
+     * Builds a Kitty graphics query: asks whether the terminal accepts a 1x1 RGB
+     * image sent inside the escape sequence ({@code t=d}), without storing or
+     * showing it.
+     *
+     * @param id the image ID, which the reply carries
+     * @return the query
+     */
+    static String kittyGraphicsQuery(int id) {
+        return "\033_Gi=" + id + ",s=1,v=1,a=q,t=d,f=24;AAAA\033\\";
+    }
+
+    /**
+     * Checks whether a terminal response holds a successful reply to the Kitty
+     * graphics query with the given image ID: {@code ESC _ G i=id ; OK ESC \}.
+     *
+     * @param response the raw terminal response
+     * @param id the image ID of the query
+     * @return {@code true} if the terminal accepted the query
+     */
+    static boolean parseKittyGraphicsReply(String response, int id) {
+        return response.contains("\033_Gi=" + id + ";OK\033\\");
+    }
+
+    /**
+     * Returns whether this terminal's type could show images, so the Kitty
+     * graphics query is worth sending. Basic types such as the Linux console
+     * can't, and may print an unrecognized APC sequence as text.
+     *
+     * @return {@code false} for terminal types that can't show images
+     */
+    private boolean mayShowImages() {
+        switch (type) {
+            case "linux":
+            case "vt100":
+            case "vt102":
+            case "ansi":
+                return false;
+            default:
+                return true;
         }
     }
 

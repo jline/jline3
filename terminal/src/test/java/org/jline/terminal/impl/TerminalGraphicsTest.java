@@ -161,16 +161,17 @@ class TerminalGraphicsTest {
     }
 
     @Test
-    void testGhosttyTerminalDetection() throws IOException {
+    void testKittyGraphicsNeedQueryReply() throws IOException {
+        // A terminal type that supports Kitty graphics, but no reply, as through a multiplexer
         try (Terminal ghosttyTerminal = TerminalBuilder.builder()
                 .type("ghostty")
                 .streams(new ByteArrayInputStream(new byte[0]), new ByteArrayOutputStream())
                 .build()) {
 
             KittyGraphics kittyGraphics = new KittyGraphics();
-            assertTrue(
+            assertFalse(
                     kittyGraphics.isSupported(ghosttyTerminal),
-                    "Kitty graphics should be supported for Ghostty terminal");
+                    "Kitty graphics must not be assumed without a reply to the query");
         }
     }
 

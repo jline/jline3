@@ -75,68 +75,9 @@ public class KittyGraphics implements TerminalGraphics {
             }
         }
 
-        // Check TERM_PROGRAM environment variable
-        String termProgram = terminal.getenv("TERM_PROGRAM");
-
-        // Check if this is Ghostty first - skip runtime detection to avoid hanging
-        if ("com.mitchellh.ghostty".equals(termProgram) || "ghostty".equals(termProgram)) {
-            return true;
-        }
-
-        // Check for Ghostty-specific environment variables
-        if (terminal.getenv("GHOSTTY_RESOURCES_DIR") != null) {
-            return true;
-        }
-
-        // Check terminal type for Ghostty
-        if (termType != null && termType.contains("ghostty")) {
-            return true;
-        }
-
-        // Check for Kitty terminal
-        if ("kitty".equals(termProgram)) {
-            return true;
-        }
-
-        // Check for WezTerm
-        if ("WezTerm".equals(termProgram)) {
-            return true;
-        }
-
-        // Check for iTerm2 (supports Kitty graphics protocol since version 3.5.0)
-        if ("iTerm.app".equals(termProgram)) {
-            String termProgramVersion = terminal.getenv("TERM_PROGRAM_VERSION");
-            if (termProgramVersion != null) {
-                try {
-                    String[] versionParts = termProgramVersion.split("\\.");
-                    if (versionParts.length >= 2) {
-                        int major = Integer.parseInt(versionParts[0]);
-                        int minor = Integer.parseInt(versionParts[1]);
-                        // iTerm2 supports Kitty graphics protocol since 3.5.0
-                        if (major > 3 || (major == 3 && minor >= 5)) {
-                            return true;
-                        }
-                    }
-                } catch (NumberFormatException e) {
-                    // If version parsing fails, assume it's supported for recent iTerm2
-                    return true;
-                }
-            }
-        }
-
-        // Check TERM environment variable
-        String term = terminal.getenv("TERM");
-        if (term != null && term.contains("kitty")) {
-            return true;
-        }
-
-        // Check for Kitty-specific capabilities
-        // Kitty sets KITTY_WINDOW_ID when running
-        if (terminal.getenv("KITTY_WINDOW_ID") != null) {
-            return true;
-        }
-
-        return false;
+        // Ask the terminal, through the batch mode probe. Without an answer, as through a
+        // multiplexer that doesn't pass images on, the terminal can't be relied on to show them.
+        return terminal.isModeSupported(Terminal.Mode.KITTY_GRAPHICS);
     }
 
     @Override

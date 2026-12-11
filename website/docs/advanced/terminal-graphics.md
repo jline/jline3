@@ -76,8 +76,9 @@ JLine uses a combination of runtime and static detection to determine which grap
    - **Raw Mode Protection**: Uses raw mode to prevent escape sequences from being displayed as visible text
 
 2. **Kitty Detection**:
-   - **Static Only**: Checks environment variables (`TERM_PROGRAM`, `KITTY_WINDOW_ID`, etc.) and terminal type
-   - No runtime query to avoid compatibility issues with some terminals
+   - **Runtime Only**: Sends the protocol's graphics query along with the terminal mode probe, before its Device
+     Attributes sentinel, and looks for an `OK` reply. Not sent to basic terminal types such as the Linux console.
+   - Without a reply, as through a multiplexer that doesn't pass images on, Kitty graphics aren't used
 
 3. **iTerm2 Detection**:
    - **Static Only**: Checks environment variables (`TERM_PROGRAM`, `ITERM_SESSION_ID`, `LC_TERMINAL`, etc.)
