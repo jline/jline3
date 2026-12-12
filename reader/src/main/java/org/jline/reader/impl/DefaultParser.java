@@ -81,6 +81,14 @@ public class DefaultParser implements Parser {
 
     private char[] escapeChars = {'\\'};
 
+    /**
+     * Characters the command line is split on by the dispatchers that consume a
+     * {@link ParsedLine}: the {@code SystemRegistryImpl} pipes and the shell
+     * {@code PipelineParser} operators. Neutralized when escaping a completion
+     * candidate that no quote protects.
+     */
+    private static final String OPERATOR_CHARS = ";|&<>";
+
     private boolean eofOnUnclosedQuote;
 
     private boolean eofOnEscapedNewLine;
@@ -936,19 +944,56 @@ public class DefaultParser implements Parser {
             return line;
         }
 
+        /**
+         * Tells whether the character at {@code pos} would be read as line syntax rather
+         * than as part of a word.
+         * <p>
+         * Besides this parser's delimiter, quote and escape characters, that includes the
+         * operator characters ({@code ; | & < >}): they mean nothing to {@link #parse},
+         * but the dispatchers that consume a {@link ParsedLine} split the line on them.
+         */
+        private boolean isSyntaxChar(CharSequence buffer, int pos) {
+            char ch = buffer.charAt(pos);
+            return isDelimiterChar(buffer, pos)
+                    || isRawEscapeChar(ch)
+                    || isRawQuoteChar(ch)
+                    || OPERATOR_CHARS.indexOf(ch) >= 0;
+        }
+
+        /**
+         * Tells whether the candidate carries its own quoting, so that it can be inserted
+         * as it is: it holds a quote, and every character that would otherwise have to be
+         * escaped sits inside one of its quoted regions. An unclosed quote quotes the rest
+         * of the candidate, which is the shape of a common prefix.
+         * <p>
+         * Holding a quote somewhere is not enough on its own. A candidate such as
+         * {@code name"" | cmd} closes its quote again and leaves the delimiters and the
+         * pipe outside it, so inserting it unchanged splits the word and adds an operator.
+         */
+        private boolean isSelfQuoted(CharSequence candidate) {
+            char open = 0;
+            boolean quoted = false;
+            for (int i = 0; i < candidate.length(); i++) {
+                char ch = candidate.charAt(i);
+                if (open != 0) {
+                    if (ch == open) {
+                        open = 0;
+                    }
+                } else if (isRawQuoteChar(ch)) {
+                    open = ch;
+                    quoted = true;
+                } else if (isSyntaxChar(candidate, i)) {
+                    return false;
+                }
+            }
+            return quoted;
+        }
+
         public CharSequence escape(CharSequence candidate, boolean complete) {
             StringBuilder sb = new StringBuilder(candidate);
             Predicate<Integer> needToBeEscaped;
             String quote = openingQuote;
-            boolean middleQuotes = false;
-            if (openingQuote == null) {
-                for (int i = 0; i < sb.length(); i++) {
-                    if (isQuoteChar(sb, i)) {
-                        middleQuotes = true;
-                        break;
-                    }
-                }
-            }
+            boolean middleQuotes = openingQuote == null && isSelfQuoted(sb);
             if (escapeChars != null) {
                 if (escapeChars.length > 0) {
                     // Completion is protected by an opening quote:
@@ -963,11 +1008,10 @@ public class DefaultParser implements Parser {
                     else if (middleQuotes) {
                         needToBeEscaped = i -> isRawEscapeChar(sb.charAt(i));
                     }
-                    // No quote protection, need to escape everything: delimiter chars (spaces), quote chars
-                    // and escapes themselves
+                    // No quote protection, need to escape everything: delimiter chars (spaces), quote chars,
+                    // escapes themselves and the operators the line is split on
                     else {
-                        needToBeEscaped = i ->
-                                isDelimiterChar(sb, i) || isRawEscapeChar(sb.charAt(i)) || isRawQuoteChar(sb.charAt(i));
+                        needToBeEscaped = i -> isSyntaxChar(sb, i);
                     }
                     for (int i = 0; i < sb.length(); i++) {
                         if (needToBeEscaped.test(i)) {
@@ -977,7 +1021,7 @@ public class DefaultParser implements Parser {
                 }
             } else if (openingQuote == null && !middleQuotes) {
                 for (int i = 0; i < sb.length(); i++) {
-                    if (isDelimiterChar(sb, i)) {
+                    if (isSyntaxChar(sb, i)) {
                         quote = "'";
                         break;
                     }

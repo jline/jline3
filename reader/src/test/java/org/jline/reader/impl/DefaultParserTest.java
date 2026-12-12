@@ -113,4 +113,26 @@ class DefaultParserTest {
         assertEquals("second\\ param", line.words().get(1));
         assertEquals("\"quoted param\"", line.words().get(2));
     }
+
+    @Test
+    void testEscapeCandidateWithQuoteChar() {
+        DefaultParser parser = new DefaultParser();
+        CompletingParsedLine line = (CompletingParsedLine) parser.parse("cat ", 4);
+        String candidate = "x\"\" | id";
+        String escaped = line.escape(candidate, true).toString();
+        CompletingParsedLine completed = (CompletingParsedLine) parser.parse("cat " + escaped, 0);
+        assertEquals(2, completed.words().size());
+        assertEquals(candidate, completed.words().get(1));
+    }
+
+    @Test
+    void testEscapeCandidateWithOperatorChars() {
+        DefaultParser parser = new DefaultParser();
+        CompletingParsedLine line = (CompletingParsedLine) parser.parse("cat ", 4);
+        assertEquals("a\\;id", line.escape("a;id", true).toString());
+        assertEquals("a\\|id", line.escape("a|id", true).toString());
+        assertEquals("a\\&id", line.escape("a&id", true).toString());
+        assertEquals("a\\>id", line.escape("a>id", true).toString());
+        assertEquals("a\\<id", line.escape("a<id", true).toString());
+    }
 }

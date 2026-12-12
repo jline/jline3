@@ -11,6 +11,8 @@ package org.jline.shell.impl;
 import java.nio.file.Path;
 import java.util.Map;
 
+import org.jline.reader.CompletingParsedLine;
+import org.jline.reader.impl.DefaultParser;
 import org.jline.shell.Pipeline;
 import org.jline.shell.Pipeline.Operator;
 import org.junit.jupiter.api.BeforeEach;
@@ -334,5 +336,14 @@ class PipelineParserTest {
         Pipeline pipeline = Pipeline.of("cmd1").sequence("cmd2").build();
         assertEquals(2, pipeline.stages().size());
         assertEquals(Operator.SEQUENCE, pipeline.stages().get(0).operator());
+    }
+
+    @Test
+    void escapedCompletionCandidateIsNotSplitIntoStages() {
+        DefaultParser lineParser = new DefaultParser();
+        CompletingParsedLine line = (CompletingParsedLine) lineParser.parse("cat ", 4);
+        String escaped = line.escape("report;id", true).toString();
+        Pipeline pipeline = parser.parse("cat " + escaped);
+        assertEquals(1, pipeline.stages().size());
     }
 }
