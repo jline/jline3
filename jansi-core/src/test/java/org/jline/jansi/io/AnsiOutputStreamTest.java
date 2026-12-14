@@ -21,8 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class AnsiOutputStreamTest {
 
-    @Test
-    void canHandleSgrsWithMultipleOptions() throws IOException {
+    private static String strip(String input) throws IOException {
         final ByteArrayOutputStream baos = new ByteArrayOutputStream();
         final AnsiOutputStream ansiOutput = new AnsiOutputStream(
                 baos,
@@ -35,8 +34,32 @@ class AnsiOutputStreamTest {
                 null,
                 null,
                 false);
-        ansiOutput.write(
-                ("\u001B[33mbanana_1  |\u001B[0m 19:59:14.353\u001B[0;38m [debug] A message\u001B[0m\n").getBytes());
-        assertEquals("banana_1  | 19:59:14.353 [debug] A message\n", baos.toString());
+        ansiOutput.write(input.getBytes(StandardCharsets.UTF_8));
+        ansiOutput.flush();
+        return baos.toString();
+    }
+
+    @Test
+    void canHandleSgrsWithMultipleOptions() throws IOException {
+        assertEquals(
+                "banana_1  | 19:59:14.353 [debug] A message\n",
+                strip("\u001B[33mbanana_1  |\u001B[0m 19:59:14.353\u001B[0;38m [debug] A message\u001B[0m\n"));
+    }
+
+    @Test
+    void stripsOperatingSystemCommandLongerThanTheBuffer() throws IOException {
+        final String title = "x".repeat(200);
+        assertEquals("after", strip("\u001B]0;" + title + "\u0007after"));
+        assertEquals("after", strip("\u001B]0;" + title + "\u001B\\after"));
+    }
+
+    @Test
+    void stripsControlSequenceLongerThanTheBuffer() throws IOException {
+        assertEquals("after", strip("\u001B[2;" + "0;".repeat(60) + "0Jafter"));
+    }
+
+    @Test
+    void keepsStrippingAfterAnOversizedSequence() throws IOException {
+        assertEquals("ab", strip("a\u001B]0;" + "x".repeat(200) + "\u0007\u001B[31mb"));
     }
 }

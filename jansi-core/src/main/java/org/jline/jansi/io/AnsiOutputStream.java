@@ -69,6 +69,8 @@ public class AnsiOutputStream extends FilterOutputStream {
     private static final int LOOKING_FOR_OSC_PARAM = 7;
     private static final int LOOKING_FOR_ST = 8;
     private static final int LOOKING_FOR_CHARSET = 9;
+    private static final int LOOKING_FOR_SEQUENCE_END = 10;
+    private static final int LOOKING_FOR_STRING_END = 11;
 
     private static final int FIRST_ESC_CHAR = 27;
     private static final int SECOND_ESC_CHAR = '[';
@@ -284,11 +286,35 @@ public class AnsiOutputStream extends FilterOutputStream {
                 options.add((char) data);
                 processCharsetSelect();
                 break;
+
+            case LOOKING_FOR_SEQUENCE_END:
+                // Tail of an over-long control sequence: it ends on a final byte in the
+                // 0x40-0x7e range.
+                if (data >= 0x40 && data <= 0x7e) {
+                    state = LOOKING_FOR_FIRST_ESC_CHAR;
+                }
+                break;
+
+            case LOOKING_FOR_STRING_END:
+                // Tail of an over-long string sequence: it ends on BEL or on ST.
+                if (BEL == data) {
+                    state = LOOKING_FOR_FIRST_ESC_CHAR;
+                } else if (FIRST_ESC_CHAR == data) {
+                    state = LOOKING_FOR_SEQUENCE_END;
+                }
+                break;
         }
 
         // Is it just too long?
         if (pos >= buffer.length) {
-            reset(false);
+            // Writing the sequence out would hand the raw escape bytes to the consumer
+            // they are being filtered out for, so drop what has been buffered and swallow
+            // the rest of the sequence instead.
+            boolean string = state == LOOKING_FOR_OSC_COMMAND
+                    || state == LOOKING_FOR_OSC_COMMAND_END
+                    || state == LOOKING_FOR_OSC_PARAM;
+            reset(true);
+            state = string ? LOOKING_FOR_STRING_END : LOOKING_FOR_SEQUENCE_END;
         }
     }
 
