@@ -78,6 +78,9 @@ public class AnsiWriter extends FilterWriter {
     private static final int LOOKING_FOR_OSC_PARAM = 7;
     private static final int LOOKING_FOR_ST = 8;
     private static final int LOOKING_FOR_CHARSET = 9;
+    private static final int LOOKING_FOR_SEQUENCE_END = 10;
+    private static final int LOOKING_FOR_STRING_END = 11;
+    private static final int LOOKING_FOR_STRING_END_ST = 12;
 
     int state = LOOKING_FOR_FIRST_ESC_CHAR;
 
@@ -240,11 +243,51 @@ public class AnsiWriter extends FilterWriter {
                 options.add((char) data);
                 reset(processCharsetSelect(options));
                 break;
+
+            case LOOKING_FOR_SEQUENCE_END:
+                // Tail of an over-long control sequence: it ends on a final byte in the
+                // 0x40-0x7e range.
+                if (data >= 0x40 && data <= 0x7e) {
+                    state = LOOKING_FOR_FIRST_ESC_CHAR;
+                }
+                break;
+
+            case LOOKING_FOR_STRING_END:
+                // Tail of an over-long string sequence: it ends on BEL or on ST.
+                if (BEL == data) {
+                    state = LOOKING_FOR_FIRST_ESC_CHAR;
+                } else if (FIRST_ESC_CHAR == data) {
+                    state = LOOKING_FOR_STRING_END_ST;
+                }
+                break;
+
+            case LOOKING_FOR_STRING_END_ST:
+                // An ESC in the tail of an over-long string sequence only ends it when it
+                // is the start of an ST, so anything else keeps the sequence open.
+                if (SECOND_ST_CHAR == data || BEL == data) {
+                    state = LOOKING_FOR_FIRST_ESC_CHAR;
+                } else if (FIRST_ESC_CHAR != data) {
+                    state = LOOKING_FOR_STRING_END;
+                }
+                break;
         }
 
         // Is it just too long?
         if (pos >= buffer.length) {
-            reset(false);
+            // Writing the sequence out would hand the raw escape bytes to the consumer
+            // they are being filtered out for, so drop what has been buffered and swallow
+            // the rest of the sequence instead.
+            int discard = LOOKING_FOR_SEQUENCE_END;
+            if (state == LOOKING_FOR_OSC_COMMAND
+                    || state == LOOKING_FOR_OSC_COMMAND_END
+                    || state == LOOKING_FOR_OSC_PARAM) {
+                discard = LOOKING_FOR_STRING_END;
+            } else if (state == LOOKING_FOR_ST) {
+                // the ESC that may open an ST has already been consumed
+                discard = LOOKING_FOR_STRING_END_ST;
+            }
+            reset(true);
+            state = discard;
         }
     }
 
@@ -805,6 +848,9 @@ public class AnsiWriter extends FilterWriter {
 
     @Override
     public void close() throws IOException {
+        // Abandon a sequence that is still being parsed, so that the reset below is not
+        // swallowed as part of it.
+        reset(true);
         write(RESET_CODE);
         flush();
         super.close();
