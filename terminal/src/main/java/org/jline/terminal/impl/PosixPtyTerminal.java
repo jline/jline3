@@ -239,6 +239,7 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
     private void pumpIn() {
 
         byte[] buffer = new byte[8192];
+        boolean batchReads = true;
         try {
             for (; ; ) {
                 synchronized (lock) {
@@ -252,19 +253,17 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                     input.close();
                     break;
                 }
-                int a = in.available();
-                if (a > 0) {
-                    a = Math.min(a, buffer.length - 1);
-                    buffer[0] = (byte) b;
-                    int n = in.read(buffer, 1, a);
-                    if (n > 0) {
-                        masterOutput.write(buffer, 0, n + 1);
-                    } else {
-                        masterOutput.write(b);
+                int n = 1;
+                buffer[0] = (byte) b;
+                if (batchReads) {
+                    try {
+                        n = readBatch(in, buffer, b);
+                    } catch (IOException | RuntimeException e) {
+                        Log.warn("Input stream does not support batched reads; continuing without batching", e);
+                        batchReads = false;
                     }
-                } else {
-                    masterOutput.write(b);
                 }
+                masterOutput.write(buffer, 0, n);
                 masterOutput.flush();
             }
         } catch (IOException e) {
@@ -280,6 +279,7 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
 
     private void pumpOut() {
         byte[] buffer = new byte[8192];
+        boolean batchReads = true;
         try {
             for (; ; ) {
                 synchronized (lock) {
@@ -293,19 +293,17 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                     input.close();
                     break;
                 }
-                int a = masterInput.available();
-                if (a > 0) {
-                    a = Math.min(a, buffer.length - 1);
-                    buffer[0] = (byte) b;
-                    int n = masterInput.read(buffer, 1, a);
-                    if (n > 0) {
-                        out.write(buffer, 0, n + 1);
-                    } else {
-                        out.write(b);
+                int n = 1;
+                buffer[0] = (byte) b;
+                if (batchReads) {
+                    try {
+                        n = readBatch(masterInput, buffer, b);
+                    } catch (IOException | RuntimeException e) {
+                        Log.warn("Master stream does not support batched reads; continuing without batching", e);
+                        batchReads = false;
                     }
-                } else {
-                    out.write(b);
                 }
+                out.write(buffer, 0, n);
                 out.flush();
             }
         } catch (IOException e) {
@@ -322,5 +320,15 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
         } catch (Throwable t) {
             // Ignore
         }
+    }
+
+    private static int readBatch(InputStream in, byte[] buffer, int first) throws IOException {
+        buffer[0] = (byte) first;
+        int available = in.available();
+        if (available <= 0) {
+            return 1;
+        }
+        int n = in.read(buffer, 1, Math.min(available, buffer.length - 1));
+        return n > 0 ? n + 1 : 1;
     }
 }

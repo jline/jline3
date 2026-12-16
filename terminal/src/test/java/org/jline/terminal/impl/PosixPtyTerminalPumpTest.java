@@ -1,0 +1,263 @@
+/*
+ * Copyright (c) the original author(s).
+ *
+ * This software is distributable under the BSD license. See the terms of the
+ * BSD license in the documentation provided with this software.
+ *
+ * https://opensource.org/licenses/BSD-3-Clause
+ */
+package org.jline.terminal.impl;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.PipedInputStream;
+import java.io.PipedOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.Queue;
+
+import org.jline.terminal.Attributes;
+import org.jline.terminal.Size;
+import org.jline.terminal.Sized;
+import org.jline.terminal.Terminal.SignalHandler;
+import org.jline.terminal.spi.Pty;
+import org.jline.terminal.spi.SystemStream;
+import org.jline.terminal.spi.TerminalProvider;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+class PosixPtyTerminalPumpTest {
+
+    @Test
+    @Timeout(10)
+    void inputPumpFallsBackWhenAvailableFails() throws Exception {
+        TestInputStream in = TestInputStream.failingAvailable();
+        CapturingOutputStream masterOutput = new CapturingOutputStream();
+        TestPty pty = new TestPty(masterOutput);
+        PosixPtyTerminal terminal = new PosixPtyTerminal(
+                "test",
+                "dumb",
+                pty,
+                in,
+                new ByteArrayOutputStream(),
+                StandardCharsets.UTF_8,
+                SignalHandler.SIG_DFL,
+                true);
+        try {
+            terminal.resume();
+
+            in.write('A');
+            assertEquals("A", masterOutput.awaitBytes(1));
+            in.write('B');
+            assertEquals("AB", masterOutput.awaitBytes(2));
+        } finally {
+            terminal.close();
+        }
+    }
+
+    @Test
+    @Timeout(10)
+    void outputPumpFallsBackWhenBulkReadFails() throws Exception {
+        TestInputStream masterInput = TestInputStream.failingBulkRead();
+        CapturingOutputStream out = new CapturingOutputStream();
+        TestPty pty = new TestPty(new ByteArrayOutputStream(), masterInput);
+        PosixPtyTerminal terminal = new PosixPtyTerminal(
+                "test",
+                "dumb",
+                pty,
+                new BlockingInputStream(),
+                out,
+                StandardCharsets.UTF_8,
+                SignalHandler.SIG_DFL,
+                true);
+        try {
+            terminal.resume();
+
+            masterInput.write(new byte[] {'A', 'B'});
+            assertEquals("AB", out.awaitBytes(2));
+            masterInput.write('C');
+            assertEquals("ABC", out.awaitBytes(3));
+        } finally {
+            terminal.close();
+        }
+    }
+
+    private static class TestPty implements Pty {
+        private final InputStream masterInput;
+        private final OutputStream masterOutput;
+        private final PipedInputStream slaveInput = new PipedInputStream();
+        private final PipedOutputStream slaveInputWriter;
+
+        TestPty(OutputStream masterOutput) throws IOException {
+            this(masterOutput, new BlockingInputStream());
+        }
+
+        TestPty(OutputStream masterOutput, InputStream masterInput) throws IOException {
+            this.masterOutput = masterOutput;
+            this.masterInput = masterInput;
+            this.slaveInputWriter = new PipedOutputStream(slaveInput);
+        }
+
+        @Override
+        public InputStream getMasterInput() {
+            return masterInput;
+        }
+
+        @Override
+        public OutputStream getMasterOutput() {
+            return masterOutput;
+        }
+
+        @Override
+        public InputStream getSlaveInput() {
+            return slaveInput;
+        }
+
+        @Override
+        public OutputStream getSlaveOutput() {
+            return new ByteArrayOutputStream();
+        }
+
+        @Override
+        public Attributes getAttr() {
+            return new Attributes();
+        }
+
+        @Override
+        public void setAttr(Attributes attr) {}
+
+        @Override
+        public Size getSize() {
+            return Size.of(80, 24);
+        }
+
+        @Override
+        public void setSize(Sized size) {}
+
+        @Override
+        public SystemStream getSystemStream() {
+            return null;
+        }
+
+        @Override
+        public TerminalProvider getProvider() {
+            return null;
+        }
+
+        @Override
+        public void close() throws IOException {
+            slaveInputWriter.close();
+            slaveInput.close();
+            masterInput.close();
+            masterOutput.close();
+        }
+    }
+
+    private static class TestInputStream extends BlockingInputStream {
+        private final boolean failAvailable;
+
+        static TestInputStream failingAvailable() {
+            return new TestInputStream(true);
+        }
+
+        static TestInputStream failingBulkRead() {
+            return new TestInputStream(false);
+        }
+
+        private TestInputStream(boolean failAvailable) {
+            this.failAvailable = failAvailable;
+        }
+
+        @Override
+        public synchronized int available() throws IOException {
+            if (failAvailable) {
+                throw new IOException("available is unsupported");
+            }
+            return super.available();
+        }
+
+        @Override
+        public synchronized int read(byte[] buffer, int offset, int length) throws IOException {
+            if (!failAvailable) {
+                throw new IOException("bulk reads are unsupported");
+            }
+            return super.read(buffer, offset, length);
+        }
+    }
+
+    private static class BlockingInputStream extends InputStream {
+        private final Queue<Integer> bytes = new ArrayDeque<>();
+        private boolean closed;
+
+        synchronized void write(int b) {
+            bytes.add(b);
+            notifyAll();
+        }
+
+        synchronized void write(byte[] data) {
+            for (byte b : data) {
+                bytes.add(b & 0xff);
+            }
+            notifyAll();
+        }
+
+        @Override
+        public synchronized int read() throws IOException {
+            while (bytes.isEmpty() && !closed) {
+                try {
+                    wait();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return -1;
+                }
+            }
+            if (bytes.isEmpty()) {
+                return -1;
+            }
+            return bytes.remove();
+        }
+
+        @Override
+        public synchronized int available() throws IOException {
+            return bytes.size();
+        }
+
+        @Override
+        public synchronized void close() {
+            closed = true;
+            notifyAll();
+        }
+    }
+
+    private static class CapturingOutputStream extends OutputStream {
+        private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+
+        @Override
+        public synchronized void write(int b) {
+            bytes.write(b);
+            notifyAll();
+        }
+
+        @Override
+        public synchronized void write(byte[] buffer, int offset, int length) {
+            bytes.write(buffer, offset, length);
+            notifyAll();
+        }
+
+        synchronized String awaitBytes(int count) throws InterruptedException {
+            long deadline = System.nanoTime() + 5_000_000_000L;
+            while (bytes.size() < count) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) {
+                    break;
+                }
+                wait(remaining / 1_000_000L, (int) (remaining % 1_000_000L));
+            }
+            return new String(bytes.toByteArray(), StandardCharsets.US_ASCII);
+        }
+    }
+}
