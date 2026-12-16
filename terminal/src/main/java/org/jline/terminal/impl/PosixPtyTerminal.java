@@ -247,7 +247,7 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                         return;
                     }
                 }
-                int b = in.read(buffer);
+                int b = in.read();
                 if (b < 0) {
                     input.close();
                     break;
