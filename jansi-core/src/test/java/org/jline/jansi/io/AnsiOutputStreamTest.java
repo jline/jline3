@@ -54,6 +54,22 @@ class AnsiOutputStreamTest {
     }
 
     @Test
+    void stripsStringSequenceThatOverflowsOnTheStringTerminator() throws IOException {
+        // the buffer fills on the ESC of the ESC \ terminator, not on the title
+        final String boundary = "x".repeat(95);
+        assertEquals("after", strip("\u001B]0;" + boundary + "\u001B\\after"));
+        // and that ESC does not have to be the start of a well-formed ST
+        assertEquals("after", strip("\u001B]0;" + boundary + "\u001BQhidden\u0007after"));
+    }
+
+    @Test
+    void keepsStrippingAnOversizedStringSequenceAcrossAnEmbeddedEscape() throws IOException {
+        // ESC Q is neither BEL nor ST, so the sequence is still open
+        assertEquals("after", strip("\u001B]0;" + "x".repeat(200) + "\u001BQhidden\u0007after"));
+        assertEquals("after", strip("\u001B]0;" + "x".repeat(200) + "\u001B\u001B\\after"));
+    }
+
+    @Test
     void stripsControlSequenceLongerThanTheBuffer() throws IOException {
         assertEquals("after", strip("\u001B[2;" + "0;".repeat(60) + "0Jafter"));
     }
@@ -61,5 +77,24 @@ class AnsiOutputStreamTest {
     @Test
     void keepsStrippingAfterAnOversizedSequence() throws IOException {
         assertEquals("ab", strip("a\u001B]0;" + "x".repeat(200) + "\u0007\u001B[31mb"));
+    }
+
+    @Test
+    void uninstallStillWritesItsResetAfterAnUnterminatedOversizedSequence() throws IOException {
+        final ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        final AnsiOutputStream ansiOutput = new AnsiOutputStream(
+                baos,
+                null,
+                AnsiMode.Strip,
+                null,
+                AnsiType.Emulation,
+                AnsiColors.TrueColor,
+                StandardCharsets.UTF_8,
+                null,
+                null,
+                true);
+        ansiOutput.write(("\u001B]0;" + "x".repeat(96)).getBytes(StandardCharsets.UTF_8));
+        ansiOutput.uninstall();
+        assertEquals("\u001B[0m", baos.toString());
     }
 }

@@ -40,6 +40,22 @@ class AnsiWriterTest {
     }
 
     @Test
+    void dropsOversizedStringSequenceThatOverflowsOnTheStringTerminator() throws IOException {
+        // the buffer fills on the ESC of the ESC \ terminator, not on the title
+        String boundary = "x".repeat(95);
+        assertEquals("after", filter("\u001b]0;" + boundary + "\u001b\\after"));
+        // and that ESC does not have to be the start of a well-formed ST
+        assertEquals("after", filter("\u001b]0;" + boundary + "\u001bQhidden\u0007after"));
+    }
+
+    @Test
+    void keepsDroppingAnOversizedStringSequenceAcrossAnEmbeddedEscape() throws IOException {
+        // ESC Q is neither BEL nor ST, so the sequence is still open
+        assertEquals("after", filter("\u001b]0;" + "x".repeat(200) + "\u001bQhidden\u0007after"));
+        assertEquals("after", filter("\u001b]0;" + "x".repeat(200) + "\u001b\u001b\\after"));
+    }
+
+    @Test
     void dropsOversizedControlSequence() throws IOException {
         assertEquals("after", filter("\u001b[2;" + "0;".repeat(60) + "0Jafter"));
     }
@@ -47,5 +63,14 @@ class AnsiWriterTest {
     @Test
     void keepsParsingAfterAnOversizedSequence() throws IOException {
         assertEquals("ab", filter("a\u001b]0;" + "x".repeat(200) + "\u0007\u001b[31mb"));
+    }
+
+    @Test
+    void closeStillHandlesItsResetAfterAnUnterminatedOversizedSequence() throws IOException {
+        StringWriter sw = new StringWriter();
+        AnsiWriter writer = new AnsiWriter(sw);
+        writer.write("\u001b]0;" + "x".repeat(96));
+        writer.close();
+        assertEquals("", sw.toString());
     }
 }
