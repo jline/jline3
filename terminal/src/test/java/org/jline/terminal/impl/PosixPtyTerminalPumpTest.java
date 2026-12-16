@@ -16,6 +16,8 @@ import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Queue;
 
 import org.jline.terminal.Attributes;
@@ -32,6 +34,31 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PosixPtyTerminalPumpTest {
+
+    @Test
+    @Timeout(10)
+    void inputPumpBatchesAvailableBytes() throws Exception {
+        BlockingInputStream in = new BlockingInputStream();
+        CapturingOutputStream masterOutput = new CapturingOutputStream();
+        PosixPtyTerminal terminal = new PosixPtyTerminal(
+                "test",
+                "dumb",
+                new TestPty(masterOutput),
+                in,
+                new ByteArrayOutputStream(),
+                StandardCharsets.UTF_8,
+                SignalHandler.SIG_DFL,
+                true);
+        try {
+            terminal.resume();
+
+            in.write(new byte[] {'A', 'B', 'C'});
+            assertEquals("ABC", masterOutput.awaitBytes(3));
+            assertEquals(List.of(3), masterOutput.writeLengths());
+        } finally {
+            terminal.close();
+        }
+    }
 
     @Test
     @Timeout(10)
@@ -301,16 +328,19 @@ class PosixPtyTerminalPumpTest {
 
     private static class CapturingOutputStream extends OutputStream {
         private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        private final List<Integer> writeLengths = new ArrayList<>();
 
         @Override
         public synchronized void write(int b) {
             bytes.write(b);
+            writeLengths.add(1);
             notifyAll();
         }
 
         @Override
         public synchronized void write(byte[] buffer, int offset, int length) {
             bytes.write(buffer, offset, length);
+            writeLengths.add(length);
             notifyAll();
         }
 
@@ -328,6 +358,10 @@ class PosixPtyTerminalPumpTest {
 
         synchronized String content() {
             return new String(bytes.toByteArray(), StandardCharsets.US_ASCII);
+        }
+
+        synchronized List<Integer> writeLengths() {
+            return List.copyOf(writeLengths);
         }
     }
 }
