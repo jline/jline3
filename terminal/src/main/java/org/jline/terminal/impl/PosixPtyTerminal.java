@@ -256,8 +256,12 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                 if (a > 0) {
                     a = Math.min(a, buffer.length - 1);
                     buffer[0] = (byte) b;
-                    in.read(buffer, 1, a);
-                    masterOutput.write(buffer, 0, a + 1);
+                    int n = in.read(buffer, 1, a);
+                    if (n > 0) {
+                        masterOutput.write(buffer, 0, n + 1);
+                    } else {
+                        masterOutput.write(b);
+                    }
                 } else {
                     masterOutput.write(b);
                 }
@@ -293,8 +297,12 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                 if (a > 0) {
                     a = Math.min(a, buffer.length - 1);
                     buffer[0] = (byte) b;
-                    masterInput.read(buffer, 1, a);
-                    out.write(buffer, 0, a + 1);
+                    int n = masterInput.read(buffer, 1, a);
+                    if (n > 0) {
+                        out.write(buffer, 0, n + 1);
+                    } else {
+                        out.write(b);
+                    }
                 } else {
                     out.write(b);
                 }
