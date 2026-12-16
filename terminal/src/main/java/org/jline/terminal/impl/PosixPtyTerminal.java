@@ -69,6 +69,9 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
     private boolean paused = true;
     private final boolean pollAvailable;
 
+    private byte[] inBuffer = new byte[8192];
+    private byte[] outBuffer = new byte[8192];
+
     public PosixPtyTerminal(String name, String type, Pty pty, InputStream in, OutputStream out, Charset encoding)
             throws IOException {
         this(name, type, pty, in, out, encoding, SignalHandler.SIG_DFL);
@@ -245,12 +248,12 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                         return;
                     }
                 }
-                int b = in.read();
+                int b = in.read(inBuffer, 0, inBuffer.length);
                 if (b < 0) {
                     input.close();
                     break;
                 }
-                masterOutput.write(b);
+                masterOutput.write(inBuffer, 0, b);
                 masterOutput.flush();
             }
         } catch (IOException e) {
@@ -273,12 +276,12 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                         return;
                     }
                 }
-                int b = masterInput.read();
+                int b = masterInput.read(outBuffer, 0, outBuffer.length);
                 if (b < 0) {
                     input.close();
                     break;
                 }
-                out.write(b);
+                out.write(outBuffer, 0, b);
                 out.flush();
             }
         } catch (IOException e) {
