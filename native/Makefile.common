@@ -36,61 +36,61 @@ Default_LIBNAME   := libjlinenative.so
 Linux-x86_CC        := $(CROSS_PREFIX)gcc
 Linux-x86_STRIP     := $(CROSS_PREFIX)strip
 Linux-x86_CCFLAGS   := -I$(JAVA_HOME)/include -Itarget/inc -Itarget/inc/unix -Os -fPIC -m32 -fvisibility=hidden
-Linux-x86_LINKFLAGS := -shared -static-libgcc -lutil
+Linux-x86_LINKFLAGS := -shared -static-libgcc -lutil -Wl,-z,relro,-z,now
 Linux-x86_LIBNAME   := libjlinenative.so
 
 Linux-x86_64_CC        := $(CROSS_PREFIX)gcc
 Linux-x86_64_STRIP     := $(CROSS_PREFIX)strip
 Linux-x86_64_CCFLAGS   := -I$(JAVA_HOME)/include -Itarget/inc -Itarget/inc/unix -Os -fPIC -m64 -fvisibility=hidden
-Linux-x86_64_LINKFLAGS := -shared -static-libgcc -lutil
+Linux-x86_64_LINKFLAGS := -shared -static-libgcc -lutil -Wl,-z,relro,-z,now
 Linux-x86_64_LIBNAME   := libjlinenative.so
 
 Linux-arm_CC          := $(CROSS_PREFIX)gcc
 Linux-arm_STRIP       := $(CROSS_PREFIX)strip
 Linux-arm_CCFLAGS     := -I$(JAVA_HOME)/include -Itarget/inc -Itarget/inc/unix -Os -fPIC -mfloat-abi=softfp -mfpu=vfp -fvisibility=hidden
-Linux-arm_LINKFLAGS   := -shared -static-libgcc -lutil
+Linux-arm_LINKFLAGS   := -shared -static-libgcc -lutil -Wl,-z,relro,-z,now
 Linux-arm_LIBNAME     := libjlinenative.so
 
 Linux-armv6_CC        := $(CROSS_PREFIX)gcc
 Linux-armv6_STRIP     := $(CROSS_PREFIX)strip
 Linux-armv6_CCFLAGS   := -I$(JAVA_HOME)/include -Itarget/inc -Itarget/inc/unix -Os -mfloat-abi=hard -mfpu=vfp -fPIC -fvisibility=hidden
-Linux-armv6_LINKFLAGS := -shared -static-libgcc -lutil
+Linux-armv6_LINKFLAGS := -shared -static-libgcc -lutil -Wl,-z,relro,-z,now
 Linux-armv6_LIBNAME   := libjlinenative.so
 
 Linux-armv7_CC        := $(CROSS_PREFIX)gcc
 Linux-armv7_STRIP     := $(CROSS_PREFIX)strip
 Linux-armv7_CCFLAGS   := -I$(JAVA_HOME)/include -Itarget/inc -Itarget/inc/unix -Os -mfloat-abi=hard -mfpu=vfp -fPIC -fvisibility=hidden
-Linux-armv7_LINKFLAGS := -shared -static-libgcc -lutil
+Linux-armv7_LINKFLAGS := -shared -static-libgcc -lutil -Wl,-z,relro,-z,now
 Linux-armv7_LIBNAME   := libjlinenative.so
 
 Linux-arm64_CC        := $(CROSS_PREFIX)gcc
 Linux-arm64_STRIP     := $(CROSS_PREFIX)strip
 Linux-arm64_CCFLAGS   := -I$(JAVA_HOME)/include -Itarget/inc -Itarget/inc/unix -Os -march=armv8-a -fPIC -fvisibility=hidden
-Linux-arm64_LINKFLAGS := -shared -static-libgcc -lutil
+Linux-arm64_LINKFLAGS := -shared -static-libgcc -lutil -Wl,-z,relro,-z,now
 Linux-arm64_LIBNAME   := libjlinenative.so
 
 Linux-ppc64_CC        := $(CROSS_PREFIX)gcc
 Linux-ppc64_STRIP     := $(CROSS_PREFIX)strip
 Linux-ppc64_CCFLAGS   := -I$(JAVA_HOME)/include -Itarget/inc -Itarget/inc/unix -Os -fPIC -fvisibility=hidden
-Linux-ppc64_LINKFLAGS := -shared -static-libgcc -lutil
+Linux-ppc64_LINKFLAGS := -shared -static-libgcc -lutil -Wl,-z,relro,-z,now
 Linux-ppc64_LIBNAME   := libjlinenative.so
 
 Linux-riscv64_CC        := $(CROSS_PREFIX)gcc
 Linux-riscv64_STRIP     := $(CROSS_PREFIX)strip
 Linux-riscv64_CCFLAGS   := -I$(JAVA_HOME)/include -Itarget/inc -Itarget/inc/unix -Os -march=rv64g -fPIC -fvisibility=hidden
-Linux-riscv64_LINKFLAGS := -shared -static-libgcc
+Linux-riscv64_LINKFLAGS := -shared -static-libgcc -Wl,-z,relro,-z,now
 Linux-riscv64_LIBNAME   := libjlinenative.so
 
 Linux-musl-x86_64_CC        := $(CROSS_PREFIX)gcc
 Linux-musl-x86_64_STRIP     := $(CROSS_PREFIX)strip
 Linux-musl-x86_64_CCFLAGS   := -I$(JAVA_HOME)/include -Itarget/inc -Itarget/inc/unix -Os -fPIC -m64 -fvisibility=hidden
-Linux-musl-x86_64_LINKFLAGS := -shared -static-libgcc
+Linux-musl-x86_64_LINKFLAGS := -shared -static-libgcc -Wl,-z,relro,-z,now
 Linux-musl-x86_64_LIBNAME   := libjlinenative.so
 
 Linux-musl-arm64_CC        := $(CROSS_PREFIX)gcc
 Linux-musl-arm64_STRIP     := $(CROSS_PREFIX)strip
 Linux-musl-arm64_CCFLAGS   := -I$(JAVA_HOME)/include -Itarget/inc -Itarget/inc/unix -Os -march=armv8-a -fPIC -fvisibility=hidden
-Linux-musl-arm64_LINKFLAGS := -shared -static-libgcc
+Linux-musl-arm64_LINKFLAGS := -shared -static-libgcc -Wl,-z,relro,-z,now
 Linux-musl-arm64_LIBNAME   := libjlinenative.so
 
 DragonFly-x86_64_CC        := $(CROSS_PREFIX)cc
