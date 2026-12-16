@@ -29,6 +29,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PosixPtyTerminalPumpTest {
 
@@ -61,7 +62,57 @@ class PosixPtyTerminalPumpTest {
 
     @Test
     @Timeout(10)
-    void outputPumpFallsBackWhenBulkReadFails() throws Exception {
+    void inputPumpStopsWhenBulkReadFails() throws Exception {
+        TestInputStream in = TestInputStream.failingBulkRead();
+        CapturingOutputStream masterOutput = new CapturingOutputStream();
+        PosixPtyTerminal terminal = new PosixPtyTerminal(
+                "test",
+                "dumb",
+                new TestPty(masterOutput),
+                in,
+                new ByteArrayOutputStream(),
+                StandardCharsets.UTF_8,
+                SignalHandler.SIG_DFL,
+                true);
+        try {
+            terminal.resume();
+
+            in.write(new byte[] {'A', 'B'});
+            assertEquals("A", masterOutput.awaitBytes(1));
+            Thread.sleep(100);
+            assertEquals("A", masterOutput.content());
+        } finally {
+            terminal.close();
+        }
+    }
+
+    @Test
+    @Timeout(10)
+    void outputPumpFallsBackWhenAvailableFails() throws Exception {
+        TestInputStream masterInput = TestInputStream.failingAvailable();
+        CapturingOutputStream out = new CapturingOutputStream();
+        PosixPtyTerminal terminal = new PosixPtyTerminal(
+                "test",
+                "dumb",
+                new TestPty(new ByteArrayOutputStream(), masterInput),
+                new BlockingInputStream(),
+                out,
+                StandardCharsets.UTF_8,
+                SignalHandler.SIG_DFL,
+                true);
+        try {
+            terminal.resume();
+
+            masterInput.write(new byte[] {'A', 'B'});
+            assertEquals("AB", out.awaitBytes(2));
+        } finally {
+            terminal.close();
+        }
+    }
+
+    @Test
+    @Timeout(10)
+    void outputPumpStopsWhenBulkReadFails() throws Exception {
         TestInputStream masterInput = TestInputStream.failingBulkRead();
         CapturingOutputStream out = new CapturingOutputStream();
         TestPty pty = new TestPty(new ByteArrayOutputStream(), masterInput);
@@ -78,9 +129,9 @@ class PosixPtyTerminalPumpTest {
             terminal.resume();
 
             masterInput.write(new byte[] {'A', 'B'});
-            assertEquals("AB", out.awaitBytes(2));
-            masterInput.write('C');
-            assertEquals("ABC", out.awaitBytes(3));
+            assertEquals("A", out.awaitBytes(1));
+            assertTrue(pty.awaitClosed());
+            assertEquals("A", out.content());
         } finally {
             terminal.close();
         }
@@ -91,6 +142,7 @@ class PosixPtyTerminalPumpTest {
         private final OutputStream masterOutput;
         private final PipedInputStream slaveInput = new PipedInputStream();
         private final PipedOutputStream slaveInputWriter;
+        private boolean closed;
 
         TestPty(OutputStream masterOutput) throws IOException {
             this(masterOutput, new BlockingInputStream());
@@ -149,11 +201,25 @@ class PosixPtyTerminalPumpTest {
         }
 
         @Override
-        public void close() throws IOException {
+        public synchronized void close() throws IOException {
             slaveInputWriter.close();
             slaveInput.close();
             masterInput.close();
             masterOutput.close();
+            closed = true;
+            notifyAll();
+        }
+
+        synchronized boolean awaitClosed() throws InterruptedException {
+            long deadline = System.nanoTime() + 5_000_000_000L;
+            while (!closed) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) {
+                    break;
+                }
+                wait(remaining / 1_000_000L, (int) (remaining % 1_000_000L));
+            }
+            return closed;
         }
     }
 
@@ -257,6 +323,10 @@ class PosixPtyTerminalPumpTest {
                 }
                 wait(remaining / 1_000_000L, (int) (remaining % 1_000_000L));
             }
+            return new String(bytes.toByteArray(), StandardCharsets.US_ASCII);
+        }
+
+        synchronized String content() {
             return new String(bytes.toByteArray(), StandardCharsets.US_ASCII);
         }
     }

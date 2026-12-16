@@ -54,6 +54,8 @@ import org.jline.utils.NonBlockingReader;
  */
 public class PosixPtyTerminal extends AbstractPosixTerminal {
 
+    private static final int NO_BATCH_READ = 0;
+
     private final InputStream in;
     private final OutputStream out;
     private final InputStream masterInput;
@@ -258,9 +260,19 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                 if (batchReads) {
                     try {
                         n = readBatch(in, buffer, b);
-                    } catch (IOException | RuntimeException e) {
-                        Log.warn("Input stream does not support batched reads; continuing without batching", e);
+                    } catch (IOException e) {
+                        masterOutput.write(b);
+                        masterOutput.flush();
+                        throw e;
+                    } catch (RuntimeException e) {
+                        masterOutput.write(b);
+                        masterOutput.flush();
+                        throw e;
+                    }
+                    if (n == NO_BATCH_READ) {
+                        Log.debug("Input stream does not support availability checks; continuing without batching");
                         batchReads = false;
+                        n = 1;
                     }
                 }
                 masterOutput.write(buffer, 0, n);
@@ -298,9 +310,19 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                 if (batchReads) {
                     try {
                         n = readBatch(masterInput, buffer, b);
-                    } catch (IOException | RuntimeException e) {
-                        Log.warn("Master stream does not support batched reads; continuing without batching", e);
+                    } catch (IOException e) {
+                        out.write(b);
+                        out.flush();
+                        throw e;
+                    } catch (RuntimeException e) {
+                        out.write(b);
+                        out.flush();
+                        throw e;
+                    }
+                    if (n == NO_BATCH_READ) {
+                        Log.debug("Master stream does not support availability checks; continuing without batching");
                         batchReads = false;
+                        n = 1;
                     }
                 }
                 out.write(buffer, 0, n);
@@ -324,7 +346,12 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
 
     private static int readBatch(InputStream in, byte[] buffer, int first) throws IOException {
         buffer[0] = (byte) first;
-        int available = in.available();
+        int available;
+        try {
+            available = in.available();
+        } catch (IOException | RuntimeException e) {
+            return NO_BATCH_READ;
+        }
         if (available <= 0) {
             return 1;
         }
