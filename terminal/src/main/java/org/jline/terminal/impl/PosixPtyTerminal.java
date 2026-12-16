@@ -69,9 +69,6 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
     private boolean paused = true;
     private final boolean pollAvailable;
 
-    private byte[] inBuffer = new byte[8192];
-    private byte[] outBuffer = new byte[8192];
-
     public PosixPtyTerminal(String name, String type, Pty pty, InputStream in, OutputStream out, Charset encoding)
             throws IOException {
         this(name, type, pty, in, out, encoding, SignalHandler.SIG_DFL);
@@ -240,6 +237,8 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
     }
 
     private void pumpIn() {
+
+        byte[] buffer = new byte[8192];
         try {
             for (; ; ) {
                 synchronized (lock) {
@@ -248,12 +247,20 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                         return;
                     }
                 }
-                int b = in.read(inBuffer, 0, inBuffer.length);
+                int b = in.read(buffer);
                 if (b < 0) {
                     input.close();
                     break;
                 }
-                masterOutput.write(inBuffer, 0, b);
+                int a = in.available();
+                if (a > 0) {
+                    a = Math.min(a, buffer.length - 1);
+                    buffer[0] = (byte) b;
+                    in.read(buffer, 1, a);
+                    masterOutput.write(buffer, 0, a + 1);
+                } else {
+                    masterOutput.write(b);
+                }
                 masterOutput.flush();
             }
         } catch (IOException e) {
@@ -268,6 +275,7 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
     }
 
     private void pumpOut() {
+        byte[] buffer = new byte[8192];
         try {
             for (; ; ) {
                 synchronized (lock) {
@@ -276,12 +284,20 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                         return;
                     }
                 }
-                int b = masterInput.read(outBuffer, 0, outBuffer.length);
+                int b = masterInput.read();
                 if (b < 0) {
                     input.close();
                     break;
                 }
-                out.write(outBuffer, 0, b);
+                int a = masterInput.available();
+                if (a > 0) {
+                    a = Math.min(a, buffer.length - 1);
+                    buffer[0] = (byte) b;
+                    masterInput.read(buffer, 1, a);
+                    out.write(buffer, 0, a + 1);
+                } else {
+                    out.write(b);
+                }
                 out.flush();
             }
         } catch (IOException e) {
