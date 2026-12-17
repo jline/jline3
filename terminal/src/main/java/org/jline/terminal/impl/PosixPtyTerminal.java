@@ -10,6 +10,7 @@ package org.jline.terminal.impl;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
@@ -169,12 +170,6 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
             paused = true;
             restartInputPump = false;
             restartOutputPump = false;
-            for (Thread pump : inputPumpThreads) {
-                pump.interrupt();
-            }
-            for (Thread pump : outputPumpThreads) {
-                pump.interrupt();
-            }
         }
         // Close the slave output to signal EOF on the master side, which
         // reliably unblocks pumpOut's masterInput.read() on all platforms
@@ -313,6 +308,11 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                     }
                 }
                 flush(masterOutput);
+            }
+        } catch (InterruptedIOException e) {
+            pausedExit = true;
+            if (!closed) {
+                Log.warn("Error in input pump", e);
             }
         } catch (IOException e) {
             if (!closed) {
@@ -454,18 +454,7 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
     }
 
     private static void flush(OutputStream out) throws IOException {
-        try {
-            out.flush();
-        } catch (IOException | RuntimeException e) {
-            try {
-                out.flush();
-            } catch (IOException | RuntimeException retryException) {
-                if (retryException != e) {
-                    e.addSuppressed(retryException);
-                }
-            }
-            throw e;
-        }
+        out.flush();
     }
 
     private static int available(InputStream in) {

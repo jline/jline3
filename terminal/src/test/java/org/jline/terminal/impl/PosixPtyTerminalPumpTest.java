@@ -256,13 +256,14 @@ class PosixPtyTerminalPumpTest {
     @Timeout(10)
     void resumeReplacesPumpAfterPauseFlushCompletes() throws Exception {
         BlockingInputStream in = new BlockingInputStream();
+        BlockingUntilClosedInputStream masterInput = new BlockingUntilClosedInputStream();
         AtomicReference<PosixPtyTerminal> terminalReference = new AtomicReference<>();
         BlockingFlushOutputStream masterOutput =
                 new BlockingFlushOutputStream(() -> terminalReference.get().pause(), true);
         PosixPtyTerminal terminal = new PosixPtyTerminal(
                 "test",
                 "dumb",
-                new TestPty(masterOutput, new InterruptingInputStream()),
+                new TestPty(masterOutput, masterInput),
                 in,
                 new ByteArrayOutputStream(),
                 StandardCharsets.UTF_8,
@@ -278,9 +279,13 @@ class PosixPtyTerminalPumpTest {
             terminal.resume();
             masterOutput.releaseFlush();
             assertEquals("AB", masterOutput.awaitBytes(2));
+            terminal.pause();
+            masterInput.close();
             terminal.pause(true);
         } finally {
             masterOutput.releaseFlush();
+            masterInput.close();
+            in.close();
             terminal.close();
         }
     }
@@ -521,7 +526,7 @@ class PosixPtyTerminalPumpTest {
 
     @Test
     @Timeout(10)
-    void outputPumpRetriesFailedBatchFlush() throws Exception {
+    void outputPumpDoesNotRetryFailedBatchFlush() throws Exception {
         FailFirstFlushOutputStream out = new FailFirstFlushOutputStream();
         TestInputStream masterInput = new TestInputStream(false, false);
         TestPty pty = new TestPty(new ByteArrayOutputStream(), masterInput);
@@ -539,8 +544,8 @@ class PosixPtyTerminalPumpTest {
             masterInput.write(new byte[] {'A', 'B'});
 
             assertEquals("AB", out.awaitBytes(2));
-            assertTrue(out.awaitFlushAttempts());
             assertTrue(pty.awaitClosed());
+            assertEquals(1, out.flushAttempts());
         } finally {
             terminal.close();
         }
@@ -837,6 +842,28 @@ class PosixPtyTerminalPumpTest {
         }
     }
 
+    private static class BlockingUntilClosedInputStream extends InputStream {
+        private boolean closed;
+
+        @Override
+        public synchronized int read() {
+            while (!closed) {
+                try {
+                    wait();
+                } catch (InterruptedException e) {
+                    // Keep blocking until closed.
+                }
+            }
+            return -1;
+        }
+
+        @Override
+        public synchronized void close() {
+            closed = true;
+            notifyAll();
+        }
+    }
+
     private static class CapturingOutputStream extends OutputStream {
         private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         private final List<Integer> writeLengths = new ArrayList<>();
@@ -927,12 +954,12 @@ class PosixPtyTerminalPumpTest {
     }
 
     private static class FailFirstFlushOutputStream extends CapturingOutputStream {
-        private final CountDownLatch flushAttempts = new CountDownLatch(2);
+        private int flushAttempts;
         private boolean fail = true;
 
         @Override
         public synchronized void flush() throws IOException {
-            flushAttempts.countDown();
+            flushAttempts++;
             if (fail) {
                 fail = false;
                 throw new IOException("flush failed");
@@ -940,8 +967,8 @@ class PosixPtyTerminalPumpTest {
             super.flush();
         }
 
-        private boolean awaitFlushAttempts() throws InterruptedException {
-            return flushAttempts.await(5, java.util.concurrent.TimeUnit.SECONDS);
+        private synchronized int flushAttempts() {
+            return flushAttempts;
         }
     }
 
