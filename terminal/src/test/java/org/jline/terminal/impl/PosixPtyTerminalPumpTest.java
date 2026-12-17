@@ -31,13 +31,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PosixPtyTerminalPumpTest {
 
     @Test
     @Timeout(10)
-    void inputPumpBatchesAvailableBytes() throws Exception {
+    void inputPumpBatchesFlushForAvailableBytes() throws Exception {
         BlockingInputStream in = new BlockingInputStream();
         CapturingOutputStream masterOutput = new CapturingOutputStream();
         PosixPtyTerminal terminal = new PosixPtyTerminal(
@@ -54,7 +53,8 @@ class PosixPtyTerminalPumpTest {
 
             in.write(new byte[] {'A', 'B', 'C'});
             assertEquals("ABC", masterOutput.awaitBytes(3));
-            assertEquals(List.of(3), masterOutput.writeLengths());
+            assertEquals(List.of(1, 1, 1), masterOutput.writeLengths());
+            assertEquals(List.of(3), masterOutput.awaitFlushSizes(1));
         } finally {
             terminal.close();
         }
@@ -89,13 +89,14 @@ class PosixPtyTerminalPumpTest {
 
     @Test
     @Timeout(10)
-    void inputPumpStopsWhenBulkReadFails() throws Exception {
+    void inputPumpDoesNotUseBulkRead() throws Exception {
         TestInputStream in = TestInputStream.failingBulkRead();
         CapturingOutputStream masterOutput = new CapturingOutputStream();
+        TestPty pty = new TestPty(masterOutput);
         PosixPtyTerminal terminal = new PosixPtyTerminal(
                 "test",
                 "dumb",
-                new TestPty(masterOutput),
+                pty,
                 in,
                 new ByteArrayOutputStream(),
                 StandardCharsets.UTF_8,
@@ -105,9 +106,34 @@ class PosixPtyTerminalPumpTest {
             terminal.resume();
 
             in.write(new byte[] {'A', 'B'});
-            assertEquals("A", masterOutput.awaitBytes(1));
-            Thread.sleep(100);
-            assertEquals("A", masterOutput.content());
+            assertEquals("AB", masterOutput.awaitBytes(2));
+            assertEquals(List.of(2), masterOutput.awaitFlushSizes(1));
+        } finally {
+            terminal.close();
+        }
+    }
+
+    @Test
+    @Timeout(10)
+    void inputPumpIgnoresUncheckedBulkReadFailure() throws Exception {
+        TestInputStream in = TestInputStream.failingUncheckedBulkRead();
+        CapturingOutputStream masterOutput = new CapturingOutputStream();
+        TestPty pty = new TestPty(masterOutput);
+        PosixPtyTerminal terminal = new PosixPtyTerminal(
+                "test",
+                "dumb",
+                pty,
+                in,
+                new ByteArrayOutputStream(),
+                StandardCharsets.UTF_8,
+                SignalHandler.SIG_DFL,
+                true);
+        try {
+            terminal.resume();
+
+            in.write(new byte[] {'A', 'B'});
+            assertEquals("AB", masterOutput.awaitBytes(2));
+            assertEquals(List.of(2), masterOutput.awaitFlushSizes(1));
         } finally {
             terminal.close();
         }
@@ -139,7 +165,7 @@ class PosixPtyTerminalPumpTest {
 
     @Test
     @Timeout(10)
-    void outputPumpStopsWhenBulkReadFails() throws Exception {
+    void outputPumpDoesNotUseBulkRead() throws Exception {
         TestInputStream masterInput = TestInputStream.failingBulkRead();
         CapturingOutputStream out = new CapturingOutputStream();
         TestPty pty = new TestPty(new ByteArrayOutputStream(), masterInput);
@@ -156,9 +182,8 @@ class PosixPtyTerminalPumpTest {
             terminal.resume();
 
             masterInput.write(new byte[] {'A', 'B'});
-            assertEquals("A", out.awaitBytes(1));
-            assertTrue(pty.awaitClosed());
-            assertEquals("A", out.content());
+            assertEquals("AB", out.awaitBytes(2));
+            assertEquals(List.of(2), out.awaitFlushSizes(1));
         } finally {
             terminal.close();
         }
@@ -166,7 +191,7 @@ class PosixPtyTerminalPumpTest {
 
     @Test
     @Timeout(10)
-    void outputPumpClosesWhenUncheckedBulkReadFails() throws Exception {
+    void outputPumpIgnoresUncheckedBulkReadFailure() throws Exception {
         TestInputStream masterInput = TestInputStream.failingUncheckedBulkRead();
         CapturingOutputStream out = new CapturingOutputStream();
         TestPty pty = new TestPty(new ByteArrayOutputStream(), masterInput);
@@ -183,9 +208,8 @@ class PosixPtyTerminalPumpTest {
             terminal.resume();
 
             masterInput.write(new byte[] {'A', 'B'});
-            assertEquals("A", out.awaitBytes(1));
-            assertTrue(pty.awaitClosed());
-            assertEquals("A", out.content());
+            assertEquals("AB", out.awaitBytes(2));
+            assertEquals(List.of(2), out.awaitFlushSizes(1));
         } finally {
             terminal.close();
         }
@@ -365,6 +389,7 @@ class PosixPtyTerminalPumpTest {
     private static class CapturingOutputStream extends OutputStream {
         private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         private final List<Integer> writeLengths = new ArrayList<>();
+        private final List<Integer> flushSizes = new ArrayList<>();
 
         @Override
         public synchronized void write(int b) {
@@ -377,6 +402,12 @@ class PosixPtyTerminalPumpTest {
         public synchronized void write(byte[] buffer, int offset, int length) {
             bytes.write(buffer, offset, length);
             writeLengths.add(length);
+            notifyAll();
+        }
+
+        @Override
+        public synchronized void flush() {
+            flushSizes.add(bytes.size());
             notifyAll();
         }
 
@@ -398,6 +429,18 @@ class PosixPtyTerminalPumpTest {
 
         synchronized List<Integer> writeLengths() {
             return List.copyOf(writeLengths);
+        }
+
+        synchronized List<Integer> awaitFlushSizes(int count) throws InterruptedException {
+            long deadline = System.nanoTime() + 5_000_000_000L;
+            while (flushSizes.size() < count) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) {
+                    break;
+                }
+                wait(remaining / 1_000_000L, (int) (remaining % 1_000_000L));
+            }
+            return List.copyOf(flushSizes);
         }
     }
 }
