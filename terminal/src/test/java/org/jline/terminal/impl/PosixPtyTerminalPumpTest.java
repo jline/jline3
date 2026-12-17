@@ -204,6 +204,41 @@ class PosixPtyTerminalPumpTest {
 
     @Test
     @Timeout(10)
+    void inputPumpDoesNotRestartAfterInterruptedDestinationWrite() throws Exception {
+        BlockingInputStream in = new BlockingInputStream();
+        InterruptingInputStream masterInput = new InterruptingInputStream();
+        AtomicReference<PosixPtyTerminal> terminalReference = new AtomicReference<>();
+        InterruptingWriteOutputStream masterOutput = new InterruptingWriteOutputStream(() -> {
+            terminalReference.get().pause();
+            terminalReference.get().resume();
+        });
+        PosixPtyTerminal terminal = new PosixPtyTerminal(
+                "test",
+                "dumb",
+                new TestPty(masterOutput, masterInput),
+                in,
+                new ByteArrayOutputStream(),
+                StandardCharsets.UTF_8,
+                SignalHandler.SIG_DFL,
+                true);
+        terminalReference.set(terminal);
+        try {
+            terminal.resume();
+            in.write(new byte[] {'A', 'B'});
+
+            masterOutput.awaitFailure();
+            terminal.pause();
+            masterInput.close();
+            terminal.pause(true);
+            assertEquals(1, in.available());
+        } finally {
+            masterInput.close();
+            terminal.close();
+        }
+    }
+
+    @Test
+    @Timeout(10)
     void inputPumpFlushesBeforeReadingIncompleteCharacter() throws Exception {
         PumpReader reader = new PumpReader();
         CapturingOutputStream masterOutput = new CapturingOutputStream();
@@ -969,6 +1004,30 @@ class PosixPtyTerminalPumpTest {
 
         private synchronized int flushAttempts() {
             return flushAttempts;
+        }
+    }
+
+    private static class InterruptingWriteOutputStream extends OutputStream {
+        private final CountDownLatch failure = new CountDownLatch(1);
+        private final Runnable onFirstWrite;
+        private boolean failed;
+
+        private InterruptingWriteOutputStream(Runnable onFirstWrite) {
+            this.onFirstWrite = onFirstWrite;
+        }
+
+        @Override
+        public synchronized void write(int b) throws IOException {
+            if (!failed) {
+                failed = true;
+                onFirstWrite.run();
+                failure.countDown();
+                throw new InterruptedIOException("write interrupted");
+            }
+        }
+
+        private void awaitFailure() throws InterruptedException {
+            failure.await();
         }
     }
 

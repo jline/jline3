@@ -273,7 +273,13 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                         return;
                     }
                 }
-                int b = in.read();
+                int b;
+                try {
+                    b = in.read();
+                } catch (InterruptedIOException e) {
+                    pausedExit = true;
+                    throw e;
+                }
                 if (b < 0) {
                     input.close();
                     break;
@@ -288,11 +294,16 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                             pause = paused;
                         }
                         if (pause) {
-                            pausedExit = true;
                             flush(masterOutput);
+                            pausedExit = true;
                             return;
                         }
-                        b = readAfterWrite(in, masterOutput);
+                        try {
+                            b = readAfterWrite(in, masterOutput);
+                        } catch (InterruptedIOException e) {
+                            pausedExit = true;
+                            throw e;
+                        }
                         if (b < 0) {
                             flush(masterOutput);
                             input.close();
@@ -310,7 +321,6 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                 flush(masterOutput);
             }
         } catch (InterruptedIOException e) {
-            pausedExit = true;
             if (!closed) {
                 Log.warn("Error in input pump", e);
             }
