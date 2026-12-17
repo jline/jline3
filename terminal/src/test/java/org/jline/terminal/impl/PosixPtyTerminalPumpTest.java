@@ -11,6 +11,7 @@ package org.jline.terminal.impl;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
@@ -161,7 +162,7 @@ class PosixPtyTerminalPumpTest {
         PosixPtyTerminal terminal = new PosixPtyTerminal(
                 "test",
                 "dumb",
-                new TestPty(masterOutput, new InterruptIgnoringInputStream()),
+                new TestPty(masterOutput, new InterruptingInputStream()),
                 in,
                 new ByteArrayOutputStream(),
                 StandardCharsets.UTF_8,
@@ -261,7 +262,7 @@ class PosixPtyTerminalPumpTest {
         PosixPtyTerminal terminal = new PosixPtyTerminal(
                 "test",
                 "dumb",
-                new TestPty(masterOutput, new InterruptIgnoringInputStream()),
+                new TestPty(masterOutput, new InterruptingInputStream()),
                 in,
                 new ByteArrayOutputStream(),
                 StandardCharsets.UTF_8,
@@ -273,9 +274,23 @@ class PosixPtyTerminalPumpTest {
             in.write(new byte[] {'A', 'B'});
             masterOutput.awaitFlush();
 
+            assertFalse(masterOutput.isFlushComplete());
             terminal.resume();
+            Thread waitingPause = new Thread(() -> {
+                try {
+                    terminal.pause(true);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            waitingPause.start();
+            waitingPause.join(100);
+            assertTrue(waitingPause.isAlive());
 
             assertEquals("AB", masterOutput.awaitBytes(2));
+            masterOutput.releaseFlush();
+            waitingPause.join(5000);
+            assertFalse(waitingPause.isAlive());
         } finally {
             masterOutput.releaseFlush();
             terminal.close();
@@ -742,16 +757,17 @@ class PosixPtyTerminalPumpTest {
         }
     }
 
-    private static class InterruptIgnoringInputStream extends InputStream {
+    private static class InterruptingInputStream extends InputStream {
         private boolean closed;
 
         @Override
-        public synchronized int read() {
+        public synchronized int read() throws IOException {
             while (!closed) {
                 try {
                     wait();
                 } catch (InterruptedException e) {
-                    // Keep blocking until closed.
+                    Thread.currentThread().interrupt();
+                    throw new InterruptedIOException();
                 }
             }
             return -1;
@@ -856,6 +872,7 @@ class PosixPtyTerminalPumpTest {
     private static class BlockingFlushOutputStream extends CapturingOutputStream {
         private final CountDownLatch flushing = new CountDownLatch(1);
         private final CountDownLatch release = new CountDownLatch(1);
+        private final CountDownLatch complete = new CountDownLatch(1);
         private final Runnable onFirstWrite;
         private boolean firstWrite = true;
 
@@ -875,12 +892,19 @@ class PosixPtyTerminalPumpTest {
         @Override
         public void flush() {
             flushing.countDown();
-            try {
-                release.await();
-            } catch (InterruptedException e) {
+            boolean interrupted = false;
+            while (release.getCount() > 0) {
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
+            if (interrupted) {
                 Thread.currentThread().interrupt();
             }
             super.flush();
+            complete.countDown();
         }
 
         private void awaitFlush() throws InterruptedException {
@@ -889,6 +913,10 @@ class PosixPtyTerminalPumpTest {
 
         private void releaseFlush() {
             release.countDown();
+        }
+
+        private boolean isFlushComplete() {
+            return complete.getCount() == 0;
         }
     }
 }

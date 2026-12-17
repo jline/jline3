@@ -14,7 +14,9 @@ import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.nio.charset.Charset;
+import java.util.HashSet;
 import java.util.Objects;
+import java.util.Set;
 
 import org.jline.terminal.spi.Pty;
 import org.jline.utils.Log;
@@ -69,6 +71,8 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
     private final Object lock = new Object();
     private Thread inputPumpThread;
     private Thread outputPumpThread;
+    private final Set<Thread> inputPumpThreads = new HashSet<>();
+    private final Set<Thread> outputPumpThreads = new HashSet<>();
     private boolean inputPumpRetiring;
     private boolean outputPumpRetiring;
     private boolean paused = true;
@@ -195,24 +199,18 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
 
     @Override
     public void pause(boolean wait) throws InterruptedException {
-        Thread p1, p2;
+        Set<Thread> pumps;
         synchronized (lock) {
             paused = true;
-            p1 = inputPumpThread;
-            p2 = outputPumpThread;
+            pumps = new HashSet<>(inputPumpThreads);
+            pumps.addAll(outputPumpThreads);
         }
-        if (p1 != null) {
-            p1.interrupt();
-        }
-        if (p2 != null) {
-            p2.interrupt();
+        for (Thread pump : pumps) {
+            pump.interrupt();
         }
         if (wait) {
-            if (p1 != null) {
-                p1.join();
-            }
-            if (p2 != null) {
-                p2.join();
+            for (Thread pump : pumps) {
+                pump.join();
             }
         }
     }
@@ -223,12 +221,14 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
             paused = false;
             if (inputPumpThread == null || inputPumpRetiring) {
                 inputPumpThread = new Thread(this::pumpIn, toString() + " input pump thread");
+                inputPumpThreads.add(inputPumpThread);
                 inputPumpRetiring = false;
                 inputPumpThread.setDaemon(true);
                 inputPumpThread.start();
             }
             if (outputPumpThread == null || outputPumpRetiring) {
                 outputPumpThread = new Thread(this::pumpOut, toString() + " output pump thread");
+                outputPumpThreads.add(outputPumpThread);
                 outputPumpRetiring = false;
                 outputPumpThread.setDaemon(true);
                 outputPumpThread.start();
@@ -302,6 +302,7 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
             return;
         } finally {
             synchronized (lock) {
+                inputPumpThreads.remove(Thread.currentThread());
                 if (inputPumpThread == Thread.currentThread()) {
                     inputPumpThread = null;
                     inputPumpRetiring = false;
@@ -312,6 +313,7 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
 
     private void pumpOut() {
         boolean batchFlushes = true;
+        boolean closeTerminal = false;
         try {
             pump:
             for (; ; ) {
@@ -324,6 +326,7 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                 int b = masterInput.read();
                 if (b < 0) {
                     input.close();
+                    closeTerminal = true;
                     break;
                 }
                 writeAfterRead(out, b);
@@ -346,6 +349,7 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                         if (b < 0) {
                             out.flush();
                             input.close();
+                            closeTerminal = true;
                             break pump;
                         }
                         writeAfterRead(out, b);
@@ -363,6 +367,9 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
             if (!closed) {
                 Log.warn("Error in output pump", e);
             }
+            synchronized (lock) {
+                closeTerminal = outputPumpThread == Thread.currentThread() && !outputPumpRetiring && !paused;
+            }
         } catch (RuntimeException e) {
             if (!closed) {
                 Log.warn("Error in output pump", e);
@@ -370,16 +377,19 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
             return;
         } finally {
             synchronized (lock) {
+                outputPumpThreads.remove(Thread.currentThread());
                 if (outputPumpThread == Thread.currentThread()) {
                     outputPumpThread = null;
                     outputPumpRetiring = false;
                 }
             }
         }
-        try {
-            close();
-        } catch (Throwable t) {
-            // Ignore
+        if (closeTerminal) {
+            try {
+                close();
+            } catch (Throwable t) {
+                // Ignore
+            }
         }
     }
 

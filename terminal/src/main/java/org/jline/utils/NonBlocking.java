@@ -119,14 +119,7 @@ public class NonBlocking {
         public int available() {
             int available = reader.available();
             if (available == 1 && !bytes.hasRemaining()) {
-                try {
-                    int c = reader.peek(1L);
-                    if (c < 0 || Character.isHighSurrogate((char) c)) {
-                        return 0;
-                    }
-                } catch (IOException e) {
-                    return 0;
-                }
+                return 0;
             }
             return (int) (available * this.encoder.averageBytesPerChar()) + bytes.remaining();
         }
