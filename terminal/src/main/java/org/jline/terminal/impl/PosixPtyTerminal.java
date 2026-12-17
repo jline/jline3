@@ -328,7 +328,7 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                 out.write(buffer, 0, n);
                 out.flush();
             }
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             if (!closed) {
                 Log.warn("Error in output pump", e);
             }

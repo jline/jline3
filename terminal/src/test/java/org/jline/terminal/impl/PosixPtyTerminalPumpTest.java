@@ -164,6 +164,33 @@ class PosixPtyTerminalPumpTest {
         }
     }
 
+    @Test
+    @Timeout(10)
+    void outputPumpClosesWhenUncheckedBulkReadFails() throws Exception {
+        TestInputStream masterInput = TestInputStream.failingUncheckedBulkRead();
+        CapturingOutputStream out = new CapturingOutputStream();
+        TestPty pty = new TestPty(new ByteArrayOutputStream(), masterInput);
+        PosixPtyTerminal terminal = new PosixPtyTerminal(
+                "test",
+                "dumb",
+                pty,
+                new BlockingInputStream(),
+                out,
+                StandardCharsets.UTF_8,
+                SignalHandler.SIG_DFL,
+                true);
+        try {
+            terminal.resume();
+
+            masterInput.write(new byte[] {'A', 'B'});
+            assertEquals("A", out.awaitBytes(1));
+            assertTrue(pty.awaitClosed());
+            assertEquals("A", out.content());
+        } finally {
+            terminal.close();
+        }
+    }
+
     private static class TestPty implements Pty {
         private final InputStream masterInput;
         private final OutputStream masterOutput;
@@ -252,17 +279,23 @@ class PosixPtyTerminalPumpTest {
 
     private static class TestInputStream extends BlockingInputStream {
         private final boolean failAvailable;
+        private final boolean failBulkReadUnchecked;
 
         static TestInputStream failingAvailable() {
-            return new TestInputStream(true);
+            return new TestInputStream(true, false);
         }
 
         static TestInputStream failingBulkRead() {
-            return new TestInputStream(false);
+            return new TestInputStream(false, false);
         }
 
-        private TestInputStream(boolean failAvailable) {
+        static TestInputStream failingUncheckedBulkRead() {
+            return new TestInputStream(false, true);
+        }
+
+        private TestInputStream(boolean failAvailable, boolean failBulkReadUnchecked) {
             this.failAvailable = failAvailable;
+            this.failBulkReadUnchecked = failBulkReadUnchecked;
         }
 
         @Override
@@ -276,6 +309,9 @@ class PosixPtyTerminalPumpTest {
         @Override
         public synchronized int read(byte[] buffer, int offset, int length) throws IOException {
             if (!failAvailable) {
+                if (failBulkReadUnchecked) {
+                    throw new UnsupportedOperationException("bulk reads are unsupported");
+                }
                 throw new IOException("bulk reads are unsupported");
             }
             return super.read(buffer, offset, length);
