@@ -217,6 +217,17 @@ public class PumpReader extends Reader {
         return count;
     }
 
+    private synchronized int availableForEncoding() {
+        int available = available();
+        if (available == 1) {
+            char next = readBuffer.hasRemaining() ? readBuffer.get(readBuffer.position()) : writeBuffer.get(0);
+            if (Character.isHighSurrogate(next)) {
+                return 0;
+            }
+        }
+        return available;
+    }
+
     @Override
     public synchronized int read() throws IOException {
         if (!waitForInput()) {
@@ -435,7 +446,8 @@ public class PumpReader extends Reader {
 
         @Override
         public int available() throws IOException {
-            return (int) (reader.available() * (double) this.encoder.averageBytesPerChar()) + buffer.remaining();
+            return (int) (reader.availableForEncoding() * (double) this.encoder.averageBytesPerChar())
+                    + buffer.remaining();
         }
 
         @Override

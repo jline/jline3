@@ -29,6 +29,7 @@ import org.jline.terminal.Terminal.SignalHandler;
 import org.jline.terminal.spi.Pty;
 import org.jline.terminal.spi.SystemStream;
 import org.jline.terminal.spi.TerminalProvider;
+import org.jline.utils.PumpReader;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
@@ -200,6 +201,53 @@ class PosixPtyTerminalPumpTest {
 
     @Test
     @Timeout(10)
+    void inputPumpFlushesBeforeReadingIncompleteCharacter() throws Exception {
+        PumpReader reader = new PumpReader();
+        CapturingOutputStream masterOutput = new CapturingOutputStream();
+        PosixPtyTerminal terminal = new PosixPtyTerminal(
+                "test",
+                "dumb",
+                new TestPty(masterOutput),
+                reader.createInputStream(StandardCharsets.UTF_8),
+                new ByteArrayOutputStream(),
+                StandardCharsets.UTF_8,
+                SignalHandler.SIG_DFL,
+                true);
+        try {
+            terminal.resume();
+            reader.getWriter().write("A\uD83D");
+
+            assertEquals("A", masterOutput.awaitBytes(1));
+            assertEquals(List.of(1), masterOutput.awaitFlushSizes(1));
+        } finally {
+            terminal.close();
+        }
+    }
+
+    @Test
+    @Timeout(10)
+    void inputPumpCapsContinuouslyAvailableBatch() throws Exception {
+        CapturingOutputStream masterOutput = new CapturingOutputStream();
+        PosixPtyTerminal terminal = new PosixPtyTerminal(
+                "test",
+                "dumb",
+                new TestPty(masterOutput),
+                new ContinuouslyAvailableInputStream(8193),
+                new ByteArrayOutputStream(),
+                StandardCharsets.UTF_8,
+                SignalHandler.SIG_DFL,
+                true);
+        try {
+            terminal.resume();
+
+            assertEquals(List.of(8192), masterOutput.awaitFlushSizes(1).subList(0, 1));
+        } finally {
+            terminal.close();
+        }
+    }
+
+    @Test
+    @Timeout(10)
     void outputPumpFallsBackWhenAvailableFails() throws Exception {
         TestInputStream masterInput = TestInputStream.failingAvailable();
         CapturingOutputStream out = new CapturingOutputStream();
@@ -317,6 +365,52 @@ class PosixPtyTerminalPumpTest {
             assertEquals("AB", out.awaitBytes(2));
             assertEquals(List.of(2), out.awaitFlushSizes(1));
             assertTrue(pty.awaitClosed());
+        } finally {
+            terminal.close();
+        }
+    }
+
+    @Test
+    @Timeout(10)
+    void outputPumpCapsContinuouslyAvailableBatch() throws Exception {
+        CapturingOutputStream out = new CapturingOutputStream();
+        PosixPtyTerminal terminal = new PosixPtyTerminal(
+                "test",
+                "dumb",
+                new TestPty(new ByteArrayOutputStream(), new ContinuouslyAvailableInputStream(8193)),
+                new BlockingInputStream(),
+                out,
+                StandardCharsets.UTF_8,
+                SignalHandler.SIG_DFL,
+                true);
+        try {
+            terminal.resume();
+
+            assertEquals(List.of(8192), out.awaitFlushSizes(1).subList(0, 1));
+        } finally {
+            terminal.close();
+        }
+    }
+
+    @Test
+    @Timeout(10)
+    void outputPumpFlushesPrefixWhenDestinationWriteFails() throws Exception {
+        FailingSecondWriteOutputStream out = new FailingSecondWriteOutputStream();
+        TestInputStream masterInput = new TestInputStream(false, false);
+        PosixPtyTerminal terminal = new PosixPtyTerminal(
+                "test",
+                "dumb",
+                new TestPty(new ByteArrayOutputStream(), masterInput),
+                new BlockingInputStream(),
+                out,
+                StandardCharsets.UTF_8,
+                SignalHandler.SIG_DFL,
+                true);
+        try {
+            terminal.resume();
+            masterInput.write(new byte[] {'A', 'B'});
+
+            assertEquals(List.of(1), out.awaitFlushSizes(1));
         } finally {
             terminal.close();
         }
@@ -571,6 +665,25 @@ class PosixPtyTerminalPumpTest {
         }
     }
 
+    private static class ContinuouslyAvailableInputStream extends InputStream {
+        private final int byteCount;
+        private int position;
+
+        private ContinuouslyAvailableInputStream(int byteCount) {
+            this.byteCount = byteCount;
+        }
+
+        @Override
+        public int read() {
+            return position < byteCount ? position++ & 0xff : -1;
+        }
+
+        @Override
+        public int available() {
+            return byteCount - position;
+        }
+    }
+
     private static class CapturingOutputStream extends OutputStream {
         private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         private final List<Integer> writeLengths = new ArrayList<>();
@@ -645,6 +758,18 @@ class PosixPtyTerminalPumpTest {
 
         void awaitFailure() throws InterruptedException {
             failure.await();
+        }
+    }
+
+    private static class FailingSecondWriteOutputStream extends CapturingOutputStream {
+        private int writes;
+
+        @Override
+        public synchronized void write(int b) {
+            if (++writes == 2) {
+                throw new IllegalStateException("write failed");
+            }
+            super.write(b);
         }
     }
 }

@@ -55,6 +55,7 @@ import org.jline.utils.NonBlockingReader;
 public class PosixPtyTerminal extends AbstractPosixTerminal {
 
     private static final int NO_BATCH_FLUSH = -1;
+    private static final int MAX_BATCH_SIZE = 8192;
 
     private final InputStream in;
     private final OutputStream out;
@@ -244,7 +245,6 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
             for (; ; ) {
                 synchronized (lock) {
                     if (paused) {
-                        inputPumpThread = null;
                         return;
                     }
                 }
@@ -253,16 +253,18 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                     input.close();
                     break;
                 }
-                masterOutput.write(b);
+                writeAfterRead(masterOutput, b);
                 if (batchFlushes) {
-                    int available;
-                    while ((available = available(in)) > 0) {
+                    int available = 0;
+                    int batchSize = 1;
+                    while (batchSize < MAX_BATCH_SIZE && (available = available(in)) > 0) {
+                        boolean pause;
                         synchronized (lock) {
-                            if (paused) {
-                                masterOutput.flush();
-                                inputPumpThread = null;
-                                return;
-                            }
+                            pause = paused;
+                        }
+                        if (pause) {
+                            masterOutput.flush();
+                            return;
                         }
                         b = readAfterWrite(in, masterOutput);
                         if (b < 0) {
@@ -270,9 +272,10 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                             input.close();
                             return;
                         }
-                        masterOutput.write(b);
+                        writeAfterRead(masterOutput, b);
+                        batchSize++;
                     }
-                    if (available == NO_BATCH_FLUSH) {
+                    if (batchSize < MAX_BATCH_SIZE && available == NO_BATCH_FLUSH) {
                         Log.debug(
                                 "Input stream does not support availability checks; continuing with immediate flushes");
                         batchFlushes = false;
@@ -284,6 +287,11 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
             if (!closed) {
                 Log.warn("Error in input pump", e);
             }
+        } catch (RuntimeException e) {
+            if (!closed) {
+                Log.warn("Error in input pump", e);
+            }
+            return;
         } finally {
             synchronized (lock) {
                 inputPumpThread = null;
@@ -298,7 +306,6 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
             for (; ; ) {
                 synchronized (lock) {
                     if (paused) {
-                        outputPumpThread = null;
                         return;
                     }
                 }
@@ -307,16 +314,18 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                     input.close();
                     break;
                 }
-                out.write(b);
+                writeAfterRead(out, b);
                 if (batchFlushes) {
-                    int available;
-                    while ((available = available(masterInput)) > 0) {
+                    int available = 0;
+                    int batchSize = 1;
+                    while (batchSize < MAX_BATCH_SIZE && (available = available(masterInput)) > 0) {
+                        boolean pause;
                         synchronized (lock) {
-                            if (paused) {
-                                out.flush();
-                                outputPumpThread = null;
-                                return;
-                            }
+                            pause = paused;
+                        }
+                        if (pause) {
+                            out.flush();
+                            return;
                         }
                         b = readAfterWrite(masterInput, out);
                         if (b < 0) {
@@ -324,9 +333,10 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                             input.close();
                             break pump;
                         }
-                        out.write(b);
+                        writeAfterRead(out, b);
+                        batchSize++;
                     }
-                    if (available == NO_BATCH_FLUSH) {
+                    if (batchSize < MAX_BATCH_SIZE && available == NO_BATCH_FLUSH) {
                         Log.debug(
                                 "Master stream does not support availability checks; continuing with immediate flushes");
                         batchFlushes = false;
@@ -352,6 +362,19 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
             close();
         } catch (Throwable t) {
             // Ignore
+        }
+    }
+
+    private static void writeAfterRead(OutputStream out, int b) throws IOException {
+        try {
+            out.write(b);
+        } catch (IOException | RuntimeException e) {
+            try {
+                out.flush();
+            } catch (IOException | RuntimeException flushException) {
+                e.addSuppressed(flushException);
+            }
+            throw e;
         }
     }
 
