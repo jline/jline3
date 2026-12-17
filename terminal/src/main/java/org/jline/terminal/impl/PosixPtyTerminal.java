@@ -284,7 +284,7 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                     input.close();
                     break;
                 }
-                writeAfterRead(masterOutput, b);
+                writeAfterRead(masterOutput, b, 0);
                 if (batchFlushes) {
                     int available = 0;
                     int batchSize = 1;
@@ -299,9 +299,26 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                             return;
                         }
                         try {
-                            b = readAfterWrite(in, masterOutput);
+                            b = in.read();
                         } catch (InterruptedIOException e) {
+                            try {
+                                flush(masterOutput);
+                            } catch (IOException | RuntimeException flushException) {
+                                if (flushException != e) {
+                                    e.addSuppressed(flushException);
+                                }
+                                throw e;
+                            }
                             pausedExit = true;
+                            throw e;
+                        } catch (IOException | RuntimeException e) {
+                            try {
+                                flush(masterOutput);
+                            } catch (IOException | RuntimeException flushException) {
+                                if (flushException != e) {
+                                    e.addSuppressed(flushException);
+                                }
+                            }
                             throw e;
                         }
                         if (b < 0) {
@@ -309,7 +326,7 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                             input.close();
                             return;
                         }
-                        writeAfterRead(masterOutput, b);
+                        writeAfterRead(masterOutput, b, batchSize);
                         batchSize++;
                     }
                     if (batchSize < MAX_BATCH_SIZE && available == NO_BATCH_FLUSH) {
@@ -367,7 +384,7 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                     closeTerminal = true;
                     break;
                 }
-                writeAfterRead(out, b);
+                writeAfterRead(out, b, 0);
                 if (batchFlushes) {
                     int available = 0;
                     int batchSize = 1;
@@ -388,7 +405,7 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                             closeTerminal = true;
                             break pump;
                         }
-                        writeAfterRead(out, b);
+                        writeAfterRead(out, b, batchSize);
                         batchSize++;
                     }
                     if (batchSize < MAX_BATCH_SIZE && available == NO_BATCH_FLUSH) {
@@ -433,10 +450,13 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
         }
     }
 
-    private static void writeAfterRead(OutputStream out, int b) throws IOException {
+    private static void writeAfterRead(OutputStream out, int b, int pendingWrites) throws IOException {
         try {
             out.write(b);
         } catch (IOException | RuntimeException e) {
+            if (pendingWrites == 0) {
+                throw e;
+            }
             try {
                 flush(out);
             } catch (IOException | RuntimeException flushException) {

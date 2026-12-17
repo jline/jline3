@@ -206,7 +206,7 @@ class PosixPtyTerminalPumpTest {
     @Timeout(10)
     void inputPumpDoesNotRestartAfterInterruptedDestinationWrite() throws Exception {
         BlockingInputStream in = new BlockingInputStream();
-        InterruptingInputStream masterInput = new InterruptingInputStream();
+        BlockingUntilClosedInputStream masterInput = new BlockingUntilClosedInputStream();
         AtomicReference<PosixPtyTerminal> terminalReference = new AtomicReference<>();
         InterruptingWriteOutputStream masterOutput = new InterruptingWriteOutputStream(() -> {
             terminalReference.get().pause();
@@ -224,17 +224,59 @@ class PosixPtyTerminalPumpTest {
         terminalReference.set(terminal);
         try {
             terminal.resume();
+            Thread originalInputPump = findPumpThread(terminal, " input pump thread");
             in.write(new byte[] {'A', 'B'});
 
             masterOutput.awaitFailure();
-            terminal.pause();
-            masterInput.close();
-            terminal.pause(true);
+            originalInputPump.join(5000);
+            assertFalse(originalInputPump.isAlive());
             assertEquals(1, in.available());
         } finally {
             masterInput.close();
             terminal.close();
         }
+    }
+
+    @Test
+    @Timeout(10)
+    void inputPumpDoesNotRestartWhenInterruptedReadRecoveryFlushFails() throws Exception {
+        AtomicReference<PosixPtyTerminal> terminalReference = new AtomicReference<>();
+        InterruptOnSecondReadInputStream in = new InterruptOnSecondReadInputStream(
+                () -> terminalReference.get().pause());
+        FailingFlushOutputStream masterOutput = new FailingFlushOutputStream();
+        PosixPtyTerminal terminal = new PosixPtyTerminal(
+                "test",
+                "dumb",
+                new TestPty(masterOutput, new BlockingUntilClosedInputStream()),
+                in,
+                new ByteArrayOutputStream(),
+                StandardCharsets.UTF_8,
+                SignalHandler.SIG_DFL,
+                true);
+        terminalReference.set(terminal);
+        try {
+            Thread resumer = new Thread(terminal::resume);
+            in.resumeAfterInterrupt(resumer);
+            terminal.resume();
+            Thread originalInputPump = findPumpThread(terminal, " input pump thread");
+
+            originalInputPump.join(5000);
+            assertFalse(originalInputPump.isAlive());
+            resumer.join(5000);
+            assertFalse(resumer.isAlive());
+            assertEquals(2, in.reads());
+        } finally {
+            terminal.close();
+        }
+    }
+
+    private static Thread findPumpThread(PosixPtyTerminal terminal, String suffix) {
+        String name = terminal + suffix;
+        Thread thread = Thread.getAllStackTraces().keySet().stream()
+                .filter(candidate -> candidate.getName().equals(name))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Pump thread not found: " + name));
+        return thread;
     }
 
     @Test
@@ -581,6 +623,32 @@ class PosixPtyTerminalPumpTest {
             assertEquals("AB", out.awaitBytes(2));
             assertTrue(pty.awaitClosed());
             assertEquals(1, out.flushAttempts());
+        } finally {
+            terminal.close();
+        }
+    }
+
+    @Test
+    @Timeout(10)
+    void outputPumpDoesNotFlushAfterFirstWriteFails() throws Exception {
+        FailingWriteOutputStream out = new FailingWriteOutputStream();
+        TestInputStream masterInput = new TestInputStream(false, false);
+        TestPty pty = new TestPty(new ByteArrayOutputStream(), masterInput);
+        PosixPtyTerminal terminal = new PosixPtyTerminal(
+                "test",
+                "dumb",
+                pty,
+                new BlockingInputStream(),
+                out,
+                StandardCharsets.UTF_8,
+                SignalHandler.SIG_DFL,
+                true);
+        try {
+            terminal.resume();
+            masterInput.write('A');
+
+            assertTrue(pty.awaitClosed());
+            assertEquals(0, out.flushCalls());
         } finally {
             terminal.close();
         }
@@ -1028,6 +1096,70 @@ class PosixPtyTerminalPumpTest {
 
         private void awaitFailure() throws InterruptedException {
             failure.await();
+        }
+    }
+
+    private static class InterruptOnSecondReadInputStream extends InputStream {
+        private final Runnable onSecondRead;
+        private Thread resumer;
+        private int reads;
+
+        private InterruptOnSecondReadInputStream(Runnable onSecondRead) {
+            this.onSecondRead = onSecondRead;
+        }
+
+        @Override
+        public synchronized int read() throws IOException {
+            reads++;
+            if (reads == 1) {
+                return 'A';
+            }
+            if (reads == 2) {
+                onSecondRead.run();
+                if (resumer != null) {
+                    resumer.start();
+                }
+                throw new InterruptedIOException("read interrupted");
+            }
+            return 'B';
+        }
+
+        @Override
+        public synchronized int available() {
+            return reads < 2 ? 1 : 0;
+        }
+
+        private synchronized int reads() {
+            return reads;
+        }
+
+        private synchronized void resumeAfterInterrupt(Thread resumer) {
+            this.resumer = resumer;
+        }
+    }
+
+    private static class FailingFlushOutputStream extends CapturingOutputStream {
+        @Override
+        public synchronized void flush() throws IOException {
+            throw new IOException("flush failed");
+        }
+    }
+
+    private static class FailingWriteOutputStream extends OutputStream {
+        private int flushCalls;
+
+        @Override
+        public synchronized void write(int b) throws IOException {
+            throw new IOException("write failed");
+        }
+
+        @Override
+        public synchronized void flush() throws IOException {
+            flushCalls++;
+        }
+
+        private synchronized int flushCalls() {
+            return flushCalls;
         }
     }
 
