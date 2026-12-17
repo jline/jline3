@@ -466,8 +466,14 @@ public class PumpReader extends Reader {
 
         private boolean readUsingBuffer() throws IOException {
             buffer.clear(); // Reset buffer
-            reader.readBytes(encoder, buffer);
-            buffer.flip();
+            try {
+                reader.readBytes(encoder, buffer);
+                buffer.flip();
+            } catch (IOException | RuntimeException | Error e) {
+                buffer.position(0);
+                buffer.limit(0);
+                throw e;
+            }
             return buffer.hasRemaining();
         }
 

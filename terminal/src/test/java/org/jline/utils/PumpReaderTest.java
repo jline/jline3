@@ -16,10 +16,12 @@ import java.io.UncheckedIOException;
 import java.io.Writer;
 import java.lang.Thread.State;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 class PumpReaderTest {
 
@@ -132,5 +134,36 @@ class PumpReaderTest {
         writer.write("AB\uD83D\uDE0A");
 
         assertEquals(0, inputStream.available());
+    }
+
+    @Test
+    void testFailedRefillDoesNotExposeOldBufferContents() throws Exception {
+        PumpReader pump = new PumpReader();
+        Writer writer = pump.getWriter();
+        InputStream inputStream = pump.createInputStream(StandardCharsets.UTF_8);
+        writer.write("X\uD83D");
+        assertEquals('X', inputStream.read());
+
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread reader = new Thread(() -> {
+            try {
+                inputStream.read();
+            } catch (Throwable t) {
+                failure.set(t);
+            }
+        });
+        reader.start();
+        while (reader.getState() != State.WAITING && reader.getState() != State.TIMED_WAITING) {
+            Thread.yield();
+        }
+        reader.interrupt();
+        reader.join();
+        assertNotNull(failure.get());
+
+        writer.write('\uDE0A');
+        byte[] expected = "\uD83D\uDE0A".getBytes(StandardCharsets.UTF_8);
+        for (byte b : expected) {
+            assertEquals(b & 0xff, inputStream.read());
+        }
     }
 }

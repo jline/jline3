@@ -254,11 +254,11 @@ class PosixPtyTerminalPumpTest {
 
     @Test
     @Timeout(10)
-    void resumeStartsReplacementWhilePreviousPumpFlushes() throws Exception {
+    void resumeReplacesPumpAfterPauseFlushCompletes() throws Exception {
         BlockingInputStream in = new BlockingInputStream();
         AtomicReference<PosixPtyTerminal> terminalReference = new AtomicReference<>();
         BlockingFlushOutputStream masterOutput =
-                new BlockingFlushOutputStream(() -> terminalReference.get().pause());
+                new BlockingFlushOutputStream(() -> terminalReference.get().pause(), true);
         PosixPtyTerminal terminal = new PosixPtyTerminal(
                 "test",
                 "dumb",
@@ -276,7 +276,37 @@ class PosixPtyTerminalPumpTest {
 
             assertFalse(masterOutput.isFlushComplete());
             terminal.resume();
+            masterOutput.releaseFlush();
             assertEquals("AB", masterOutput.awaitBytes(2));
+            terminal.pause(true);
+        } finally {
+            masterOutput.releaseFlush();
+            terminal.close();
+        }
+    }
+
+    @Test
+    @Timeout(10)
+    void waitingPauseJoinsRetiringFlush() throws Exception {
+        BlockingInputStream in = new BlockingInputStream();
+        BlockingFlushOutputStream masterOutput = new BlockingFlushOutputStream(null, false);
+        PosixPtyTerminal terminal = new PosixPtyTerminal(
+                "test",
+                "dumb",
+                new TestPty(masterOutput, new InterruptingInputStream()),
+                in,
+                new ByteArrayOutputStream(),
+                StandardCharsets.UTF_8,
+                SignalHandler.SIG_DFL,
+                true);
+        try {
+            terminal.resume();
+            in.write(new byte[] {'A', 'B'});
+            masterOutput.awaitFlush();
+
+            assertFalse(masterOutput.isFlushComplete());
+            terminal.pause();
+            terminal.resume();
             Thread waitingPause = new Thread(() -> {
                 try {
                     terminal.pause(true);
@@ -484,6 +514,33 @@ class PosixPtyTerminalPumpTest {
             masterInput.write(new byte[] {'A', 'B'});
 
             assertEquals(List.of(1), out.awaitFlushSizes(1));
+        } finally {
+            terminal.close();
+        }
+    }
+
+    @Test
+    @Timeout(10)
+    void outputPumpRetriesFailedBatchFlush() throws Exception {
+        FailFirstFlushOutputStream out = new FailFirstFlushOutputStream();
+        TestInputStream masterInput = new TestInputStream(false, false);
+        TestPty pty = new TestPty(new ByteArrayOutputStream(), masterInput);
+        PosixPtyTerminal terminal = new PosixPtyTerminal(
+                "test",
+                "dumb",
+                pty,
+                new BlockingInputStream(),
+                out,
+                StandardCharsets.UTF_8,
+                SignalHandler.SIG_DFL,
+                true);
+        try {
+            terminal.resume();
+            masterInput.write(new byte[] {'A', 'B'});
+
+            assertEquals("AB", out.awaitBytes(2));
+            assertTrue(out.awaitFlushAttempts());
+            assertTrue(pty.awaitClosed());
         } finally {
             terminal.close();
         }
@@ -800,7 +857,7 @@ class PosixPtyTerminalPumpTest {
         }
 
         @Override
-        public synchronized void flush() {
+        public synchronized void flush() throws IOException {
             flushSizes.add(bytes.size());
             notifyAll();
         }
@@ -869,23 +926,49 @@ class PosixPtyTerminalPumpTest {
         }
     }
 
+    private static class FailFirstFlushOutputStream extends CapturingOutputStream {
+        private final CountDownLatch flushAttempts = new CountDownLatch(2);
+        private boolean fail = true;
+
+        @Override
+        public synchronized void flush() throws IOException {
+            flushAttempts.countDown();
+            if (fail) {
+                fail = false;
+                throw new IOException("flush failed");
+            }
+            super.flush();
+        }
+
+        private boolean awaitFlushAttempts() throws InterruptedException {
+            return flushAttempts.await(5, java.util.concurrent.TimeUnit.SECONDS);
+        }
+    }
+
     private static class BlockingFlushOutputStream extends CapturingOutputStream {
         private final CountDownLatch flushing = new CountDownLatch(1);
         private final CountDownLatch release = new CountDownLatch(1);
         private final CountDownLatch complete = new CountDownLatch(1);
-        private final Runnable onFirstFlush;
-        private boolean firstFlush = true;
+        private final Runnable onFirstWrite;
+        private final boolean invokeOnFirstWrite;
+        private boolean firstWrite = true;
 
-        private BlockingFlushOutputStream(Runnable onFirstFlush) {
-            this.onFirstFlush = onFirstFlush;
+        private BlockingFlushOutputStream(Runnable onFirstWrite, boolean invokeOnFirstWrite) {
+            this.onFirstWrite = onFirstWrite;
+            this.invokeOnFirstWrite = invokeOnFirstWrite;
         }
 
         @Override
-        public void flush() {
-            if (firstFlush) {
-                firstFlush = false;
-                onFirstFlush.run();
+        public synchronized void write(int b) {
+            super.write(b);
+            if (firstWrite && invokeOnFirstWrite) {
+                firstWrite = false;
+                onFirstWrite.run();
             }
+        }
+
+        @Override
+        public void flush() throws IOException {
             flushing.countDown();
             boolean interrupted = false;
             while (release.getCount() > 0) {

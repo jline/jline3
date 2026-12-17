@@ -165,6 +165,17 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
 
     @Override
     protected void doClose() throws IOException {
+        synchronized (lock) {
+            paused = true;
+            restartInputPump = false;
+            restartOutputPump = false;
+            for (Thread pump : inputPumpThreads) {
+                pump.interrupt();
+            }
+            for (Thread pump : outputPumpThreads) {
+                pump.interrupt();
+            }
+        }
         // Close the slave output to signal EOF on the master side, which
         // reliably unblocks pumpOut's masterInput.read() on all platforms
         // (including macOS where closing the master fd from another thread
@@ -258,10 +269,12 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
 
     private void pumpIn() {
         boolean batchFlushes = true;
+        boolean pausedExit = false;
         try {
             for (; ; ) {
                 synchronized (lock) {
                     if (paused) {
+                        pausedExit = true;
                         return;
                     }
                 }
@@ -280,12 +293,13 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                             pause = paused;
                         }
                         if (pause) {
-                            masterOutput.flush();
+                            pausedExit = true;
+                            flush(masterOutput);
                             return;
                         }
                         b = readAfterWrite(in, masterOutput);
                         if (b < 0) {
-                            masterOutput.flush();
+                            flush(masterOutput);
                             input.close();
                             return;
                         }
@@ -298,7 +312,7 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                         batchFlushes = false;
                     }
                 }
-                masterOutput.flush();
+                flush(masterOutput);
             }
         } catch (IOException e) {
             if (!closed) {
@@ -314,7 +328,7 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                 inputPumpThreads.remove(Thread.currentThread());
                 if (inputPumpThread == Thread.currentThread()) {
                     inputPumpThread = null;
-                    if (!paused && restartInputPump) {
+                    if (!paused && pausedExit && restartInputPump) {
                         startInputPump();
                     } else {
                         restartInputPump = false;
@@ -327,11 +341,13 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
     private void pumpOut() {
         boolean batchFlushes = true;
         boolean closeTerminal = false;
+        boolean pausedExit = false;
         try {
             pump:
             for (; ; ) {
                 synchronized (lock) {
                     if (paused) {
+                        pausedExit = true;
                         return;
                     }
                 }
@@ -351,12 +367,13 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                             pause = paused;
                         }
                         if (pause) {
-                            out.flush();
+                            pausedExit = true;
+                            flush(out);
                             return;
                         }
                         b = readAfterWrite(masterInput, out);
                         if (b < 0) {
-                            out.flush();
+                            flush(out);
                             input.close();
                             closeTerminal = true;
                             break pump;
@@ -370,7 +387,7 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                         batchFlushes = false;
                     }
                 }
-                out.flush();
+                flush(out);
             }
         } catch (IOException e) {
             if (!closed) {
@@ -389,7 +406,7 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                 outputPumpThreads.remove(Thread.currentThread());
                 if (outputPumpThread == Thread.currentThread()) {
                     outputPumpThread = null;
-                    if (!paused && restartOutputPump && !closeTerminal) {
+                    if (!paused && pausedExit && restartOutputPump && !closeTerminal) {
                         startOutputPump();
                     } else {
                         restartOutputPump = false;
@@ -411,7 +428,7 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
             out.write(b);
         } catch (IOException | RuntimeException e) {
             try {
-                out.flush();
+                flush(out);
             } catch (IOException | RuntimeException flushException) {
                 if (flushException != e) {
                     e.addSuppressed(flushException);
@@ -426,10 +443,25 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
             return in.read();
         } catch (IOException | RuntimeException e) {
             try {
-                out.flush();
+                flush(out);
             } catch (IOException | RuntimeException flushException) {
                 if (flushException != e) {
                     e.addSuppressed(flushException);
+                }
+            }
+            throw e;
+        }
+    }
+
+    private static void flush(OutputStream out) throws IOException {
+        try {
+            out.flush();
+        } catch (IOException | RuntimeException e) {
+            try {
+                out.flush();
+            } catch (IOException | RuntimeException retryException) {
+                if (retryException != e) {
+                    e.addSuppressed(retryException);
                 }
             }
             throw e;
