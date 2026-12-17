@@ -225,6 +225,11 @@ public class PumpReader extends Reader {
                 return 0;
             }
         }
+        if (readBuffer.hasRemaining()
+                && (available > readBuffer.remaining() || writeBuffer.position() == readBuffer.position())
+                && Character.isHighSurrogate(readBuffer.get(readBuffer.limit() - 1))) {
+            return 0;
+        }
         return available;
     }
 

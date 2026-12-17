@@ -120,4 +120,17 @@ class PumpReaderTest {
         assertEquals('?', inputStream.read());
         assertEquals(-1, inputStream.read());
     }
+
+    @Test
+    void testWrappedSurrogatePairIsNotAvailable() throws IOException {
+        PumpReader pump = new PumpReader(4);
+        Writer writer = pump.getWriter();
+        InputStream inputStream = pump.createInputStream(StandardCharsets.UTF_8);
+
+        writer.write('X');
+        assertEquals('X', inputStream.read());
+        writer.write("AB\uD83D\uDE0A");
+
+        assertEquals(0, inputStream.available());
+    }
 }

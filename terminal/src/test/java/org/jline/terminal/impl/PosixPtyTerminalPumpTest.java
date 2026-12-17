@@ -276,6 +276,7 @@ class PosixPtyTerminalPumpTest {
 
             assertFalse(masterOutput.isFlushComplete());
             terminal.resume();
+            assertEquals("AB", masterOutput.awaitBytes(2));
             Thread waitingPause = new Thread(() -> {
                 try {
                     terminal.pause(true);
@@ -287,7 +288,6 @@ class PosixPtyTerminalPumpTest {
             waitingPause.join(100);
             assertTrue(waitingPause.isAlive());
 
-            assertEquals("AB", masterOutput.awaitBytes(2));
             masterOutput.releaseFlush();
             waitingPause.join(5000);
             assertFalse(waitingPause.isAlive());
@@ -873,24 +873,19 @@ class PosixPtyTerminalPumpTest {
         private final CountDownLatch flushing = new CountDownLatch(1);
         private final CountDownLatch release = new CountDownLatch(1);
         private final CountDownLatch complete = new CountDownLatch(1);
-        private final Runnable onFirstWrite;
-        private boolean firstWrite = true;
+        private final Runnable onFirstFlush;
+        private boolean firstFlush = true;
 
-        private BlockingFlushOutputStream(Runnable onFirstWrite) {
-            this.onFirstWrite = onFirstWrite;
-        }
-
-        @Override
-        public synchronized void write(int b) {
-            super.write(b);
-            if (firstWrite) {
-                firstWrite = false;
-                onFirstWrite.run();
-            }
+        private BlockingFlushOutputStream(Runnable onFirstFlush) {
+            this.onFirstFlush = onFirstFlush;
         }
 
         @Override
         public void flush() {
+            if (firstFlush) {
+                firstFlush = false;
+                onFirstFlush.run();
+            }
             flushing.countDown();
             boolean interrupted = false;
             while (release.getCount() > 0) {
