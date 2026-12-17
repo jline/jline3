@@ -255,21 +255,27 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                 }
                 masterOutput.write(b);
                 if (batchFlushes) {
-                    int available = available(in);
+                    int available;
+                    while ((available = available(in)) > 0) {
+                        synchronized (lock) {
+                            if (paused) {
+                                masterOutput.flush();
+                                inputPumpThread = null;
+                                return;
+                            }
+                        }
+                        b = readAfterWrite(in, masterOutput);
+                        if (b < 0) {
+                            masterOutput.flush();
+                            input.close();
+                            return;
+                        }
+                        masterOutput.write(b);
+                    }
                     if (available == NO_BATCH_FLUSH) {
                         Log.debug(
                                 "Input stream does not support availability checks; continuing with immediate flushes");
                         batchFlushes = false;
-                    } else {
-                        for (int i = 0; i < available; i++) {
-                            b = in.read();
-                            if (b < 0) {
-                                masterOutput.flush();
-                                input.close();
-                                return;
-                            }
-                            masterOutput.write(b);
-                        }
                     }
                 }
                 masterOutput.flush();
@@ -303,29 +309,40 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                 }
                 out.write(b);
                 if (batchFlushes) {
-                    int available = available(masterInput);
+                    int available;
+                    while ((available = available(masterInput)) > 0) {
+                        synchronized (lock) {
+                            if (paused) {
+                                out.flush();
+                                outputPumpThread = null;
+                                return;
+                            }
+                        }
+                        b = readAfterWrite(masterInput, out);
+                        if (b < 0) {
+                            out.flush();
+                            input.close();
+                            break pump;
+                        }
+                        out.write(b);
+                    }
                     if (available == NO_BATCH_FLUSH) {
                         Log.debug(
                                 "Master stream does not support availability checks; continuing with immediate flushes");
                         batchFlushes = false;
-                    } else {
-                        for (int i = 0; i < available; i++) {
-                            b = masterInput.read();
-                            if (b < 0) {
-                                out.flush();
-                                input.close();
-                                break pump;
-                            }
-                            out.write(b);
-                        }
                     }
                 }
                 out.flush();
             }
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException e) {
             if (!closed) {
                 Log.warn("Error in output pump", e);
             }
+        } catch (RuntimeException e) {
+            if (!closed) {
+                Log.warn("Error in output pump", e);
+            }
+            return;
         } finally {
             synchronized (lock) {
                 outputPumpThread = null;
@@ -335,6 +352,19 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
             close();
         } catch (Throwable t) {
             // Ignore
+        }
+    }
+
+    private static int readAfterWrite(InputStream in, OutputStream out) throws IOException {
+        try {
+            return in.read();
+        } catch (IOException | RuntimeException e) {
+            try {
+                out.flush();
+            } catch (IOException | RuntimeException flushException) {
+                e.addSuppressed(flushException);
+            }
+            throw e;
         }
     }
 

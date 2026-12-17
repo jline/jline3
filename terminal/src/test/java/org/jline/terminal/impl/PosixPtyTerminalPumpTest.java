@@ -19,6 +19,8 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Queue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.jline.terminal.Attributes;
 import org.jline.terminal.Size;
@@ -31,6 +33,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PosixPtyTerminalPumpTest {
 
@@ -141,6 +145,61 @@ class PosixPtyTerminalPumpTest {
 
     @Test
     @Timeout(10)
+    void inputPumpRechecksAvailabilityAndStopsAtPause() throws Exception {
+        InputStream in = new ChangingAvailabilityInputStream();
+        AtomicReference<PosixPtyTerminal> terminalReference = new AtomicReference<>();
+        CapturingOutputStream masterOutput = new CapturingOutputStream() {
+            @Override
+            public synchronized void write(int b) {
+                super.write(b);
+                terminalReference.get().pause();
+            }
+        };
+        PosixPtyTerminal terminal = new PosixPtyTerminal(
+                "test",
+                "dumb",
+                new TestPty(masterOutput),
+                in,
+                new ByteArrayOutputStream(),
+                StandardCharsets.UTF_8,
+                SignalHandler.SIG_DFL,
+                true);
+        terminalReference.set(terminal);
+        try {
+            terminal.resume();
+
+            assertEquals("A", masterOutput.awaitBytes(1));
+            assertEquals(List.of(1), masterOutput.awaitFlushSizes(1));
+        } finally {
+            terminal.close();
+        }
+    }
+
+    @Test
+    @Timeout(10)
+    void inputPumpFlushesTransferredBytesWhenReadFails() throws Exception {
+        CapturingOutputStream masterOutput = new CapturingOutputStream();
+        PosixPtyTerminal terminal = new PosixPtyTerminal(
+                "test",
+                "dumb",
+                new TestPty(masterOutput),
+                new FailingReadInputStream(),
+                new ByteArrayOutputStream(),
+                StandardCharsets.UTF_8,
+                SignalHandler.SIG_DFL,
+                true);
+        try {
+            terminal.resume();
+
+            assertEquals("AB", masterOutput.awaitBytes(2));
+            assertEquals(List.of(2), masterOutput.awaitFlushSizes(1));
+        } finally {
+            terminal.close();
+        }
+    }
+
+    @Test
+    @Timeout(10)
     void outputPumpFallsBackWhenAvailableFails() throws Exception {
         TestInputStream masterInput = TestInputStream.failingAvailable();
         CapturingOutputStream out = new CapturingOutputStream();
@@ -210,6 +269,85 @@ class PosixPtyTerminalPumpTest {
             masterInput.write(new byte[] {'A', 'B'});
             assertEquals("AB", out.awaitBytes(2));
             assertEquals(List.of(2), out.awaitFlushSizes(1));
+        } finally {
+            terminal.close();
+        }
+    }
+
+    @Test
+    @Timeout(10)
+    void outputPumpRechecksAvailabilityBeforeAdditionalReads() throws Exception {
+        CapturingOutputStream out = new CapturingOutputStream();
+        PosixPtyTerminal terminal = new PosixPtyTerminal(
+                "test",
+                "dumb",
+                new TestPty(new ByteArrayOutputStream(), new ChangingAvailabilityInputStream()),
+                new BlockingInputStream(),
+                out,
+                StandardCharsets.UTF_8,
+                SignalHandler.SIG_DFL,
+                true);
+        try {
+            terminal.resume();
+
+            assertEquals("AB", out.awaitBytes(2));
+            assertEquals(List.of(2), out.awaitFlushSizes(1));
+        } finally {
+            terminal.close();
+        }
+    }
+
+    @Test
+    @Timeout(10)
+    void outputPumpFlushesTransferredBytesWhenReadFailsAndCloses() throws Exception {
+        TestPty pty = new TestPty(new ByteArrayOutputStream(), new FailingReadInputStream());
+        CapturingOutputStream out = new CapturingOutputStream();
+        PosixPtyTerminal terminal = new PosixPtyTerminal(
+                "test",
+                "dumb",
+                pty,
+                new BlockingInputStream(),
+                out,
+                StandardCharsets.UTF_8,
+                SignalHandler.SIG_DFL,
+                true);
+        try {
+            terminal.resume();
+
+            assertEquals("AB", out.awaitBytes(2));
+            assertEquals(List.of(2), out.awaitFlushSizes(1));
+            assertTrue(pty.awaitClosed());
+        } finally {
+            terminal.close();
+        }
+    }
+
+    @Test
+    @Timeout(10)
+    void outputPumpDoesNotClosePtyAfterUncheckedOutputFailure() throws Exception {
+        TestInputStream masterInput = new TestInputStream(false, false);
+        FailOnceOutputStream out = new FailOnceOutputStream();
+        TestPty pty = new TestPty(new ByteArrayOutputStream(), masterInput);
+        PosixPtyTerminal terminal = new PosixPtyTerminal(
+                "test",
+                "dumb",
+                pty,
+                new BlockingInputStream(),
+                out,
+                StandardCharsets.UTF_8,
+                SignalHandler.SIG_DFL,
+                true);
+        try {
+            terminal.resume();
+            masterInput.write('A');
+            out.awaitFailure();
+            terminal.pause(true);
+
+            assertFalse(pty.isClosed());
+
+            terminal.resume();
+            masterInput.write('B');
+            assertEquals("B", out.awaitBytes(1));
         } finally {
             terminal.close();
         }
@@ -299,6 +437,10 @@ class PosixPtyTerminalPumpTest {
             }
             return closed;
         }
+
+        synchronized boolean isClosed() {
+            return closed;
+        }
     }
 
     private static class TestInputStream extends BlockingInputStream {
@@ -386,6 +528,49 @@ class PosixPtyTerminalPumpTest {
         }
     }
 
+    private static class ChangingAvailabilityInputStream extends InputStream {
+        private int readCount;
+        private int availableCount;
+
+        @Override
+        public int read() throws IOException {
+            switch (readCount++) {
+                case 0:
+                    return 'A';
+                case 1:
+                    return 'B';
+                default:
+                    throw new IOException("read past reported availability");
+            }
+        }
+
+        @Override
+        public int available() {
+            return availableCount++ == 0 ? 2 : 0;
+        }
+    }
+
+    private static class FailingReadInputStream extends InputStream {
+        private int readCount;
+
+        @Override
+        public int read() throws IOException {
+            switch (readCount++) {
+                case 0:
+                    return 'A';
+                case 1:
+                    return 'B';
+                default:
+                    throw new IOException("read failed");
+            }
+        }
+
+        @Override
+        public int available() {
+            return 1;
+        }
+    }
+
     private static class CapturingOutputStream extends OutputStream {
         private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         private final List<Integer> writeLengths = new ArrayList<>();
@@ -441,6 +626,25 @@ class PosixPtyTerminalPumpTest {
                 wait(remaining / 1_000_000L, (int) (remaining % 1_000_000L));
             }
             return List.copyOf(flushSizes);
+        }
+    }
+
+    private static class FailOnceOutputStream extends CapturingOutputStream {
+        private final CountDownLatch failure = new CountDownLatch(1);
+        private boolean failed;
+
+        @Override
+        public synchronized void write(int b) {
+            if (!failed) {
+                failed = true;
+                failure.countDown();
+                throw new IllegalStateException("write failed");
+            }
+            super.write(b);
+        }
+
+        void awaitFailure() throws InterruptedException {
+            failure.await();
         }
     }
 }
