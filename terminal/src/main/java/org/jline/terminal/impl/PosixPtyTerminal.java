@@ -69,6 +69,8 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
     private final Object lock = new Object();
     private Thread inputPumpThread;
     private Thread outputPumpThread;
+    private boolean inputPumpRetiring;
+    private boolean outputPumpRetiring;
     private boolean paused = true;
     private final boolean pollAvailable;
 
@@ -219,13 +221,15 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
     public void resume() {
         synchronized (lock) {
             paused = false;
-            if (inputPumpThread == null) {
+            if (inputPumpThread == null || inputPumpRetiring) {
                 inputPumpThread = new Thread(this::pumpIn, toString() + " input pump thread");
+                inputPumpRetiring = false;
                 inputPumpThread.setDaemon(true);
                 inputPumpThread.start();
             }
-            if (outputPumpThread == null) {
+            if (outputPumpThread == null || outputPumpRetiring) {
                 outputPumpThread = new Thread(this::pumpOut, toString() + " output pump thread");
+                outputPumpRetiring = false;
                 outputPumpThread.setDaemon(true);
                 outputPumpThread.start();
             }
@@ -245,6 +249,7 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
             for (; ; ) {
                 synchronized (lock) {
                     if (paused) {
+                        inputPumpRetiring = true;
                         return;
                     }
                 }
@@ -261,6 +266,9 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                         boolean pause;
                         synchronized (lock) {
                             pause = paused;
+                            if (pause) {
+                                inputPumpRetiring = true;
+                            }
                         }
                         if (pause) {
                             masterOutput.flush();
@@ -294,7 +302,10 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
             return;
         } finally {
             synchronized (lock) {
-                inputPumpThread = null;
+                if (inputPumpThread == Thread.currentThread()) {
+                    inputPumpThread = null;
+                    inputPumpRetiring = false;
+                }
             }
         }
     }
@@ -306,6 +317,7 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
             for (; ; ) {
                 synchronized (lock) {
                     if (paused) {
+                        outputPumpRetiring = true;
                         return;
                     }
                 }
@@ -322,6 +334,9 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
                         boolean pause;
                         synchronized (lock) {
                             pause = paused;
+                            if (pause) {
+                                outputPumpRetiring = true;
+                            }
                         }
                         if (pause) {
                             out.flush();
@@ -355,7 +370,10 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
             return;
         } finally {
             synchronized (lock) {
-                outputPumpThread = null;
+                if (outputPumpThread == Thread.currentThread()) {
+                    outputPumpThread = null;
+                    outputPumpRetiring = false;
+                }
             }
         }
         try {
@@ -372,7 +390,9 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
             try {
                 out.flush();
             } catch (IOException | RuntimeException flushException) {
-                e.addSuppressed(flushException);
+                if (flushException != e) {
+                    e.addSuppressed(flushException);
+                }
             }
             throw e;
         }
@@ -385,7 +405,9 @@ public class PosixPtyTerminal extends AbstractPosixTerminal {
             try {
                 out.flush();
             } catch (IOException | RuntimeException flushException) {
-                e.addSuppressed(flushException);
+                if (flushException != e) {
+                    e.addSuppressed(flushException);
+                }
             }
             throw e;
         }

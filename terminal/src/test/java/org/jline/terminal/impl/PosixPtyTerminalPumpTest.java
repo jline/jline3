@@ -29,6 +29,8 @@ import org.jline.terminal.Terminal.SignalHandler;
 import org.jline.terminal.spi.Pty;
 import org.jline.terminal.spi.SystemStream;
 import org.jline.terminal.spi.TerminalProvider;
+import org.jline.utils.NonBlocking;
+import org.jline.utils.NonBlockingPumpReader;
 import org.jline.utils.PumpReader;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -159,7 +161,7 @@ class PosixPtyTerminalPumpTest {
         PosixPtyTerminal terminal = new PosixPtyTerminal(
                 "test",
                 "dumb",
-                new TestPty(masterOutput),
+                new TestPty(masterOutput, new InterruptIgnoringInputStream()),
                 in,
                 new ByteArrayOutputStream(),
                 StandardCharsets.UTF_8,
@@ -220,6 +222,62 @@ class PosixPtyTerminalPumpTest {
             assertEquals("A", masterOutput.awaitBytes(1));
             assertEquals(List.of(1), masterOutput.awaitFlushSizes(1));
         } finally {
+            terminal.close();
+        }
+    }
+
+    @Test
+    @Timeout(10)
+    void inputPumpFlushesBeforeNonBlockingStreamReadsIncompleteCharacter() throws Exception {
+        NonBlockingPumpReader reader = new NonBlockingPumpReader();
+        CapturingOutputStream masterOutput = new CapturingOutputStream();
+        PosixPtyTerminal terminal = new PosixPtyTerminal(
+                "test",
+                "dumb",
+                new TestPty(masterOutput),
+                NonBlocking.nonBlockingStream(reader, StandardCharsets.UTF_8),
+                new ByteArrayOutputStream(),
+                StandardCharsets.UTF_8,
+                SignalHandler.SIG_DFL,
+                true);
+        try {
+            terminal.resume();
+            reader.getWriter().write("A\uD83D");
+
+            assertEquals("A", masterOutput.awaitBytes(1));
+            assertEquals(List.of(1), masterOutput.awaitFlushSizes(1));
+        } finally {
+            terminal.close();
+        }
+    }
+
+    @Test
+    @Timeout(10)
+    void resumeStartsReplacementWhilePreviousPumpFlushes() throws Exception {
+        BlockingInputStream in = new BlockingInputStream();
+        AtomicReference<PosixPtyTerminal> terminalReference = new AtomicReference<>();
+        BlockingFlushOutputStream masterOutput =
+                new BlockingFlushOutputStream(() -> terminalReference.get().pause());
+        PosixPtyTerminal terminal = new PosixPtyTerminal(
+                "test",
+                "dumb",
+                new TestPty(masterOutput, new InterruptIgnoringInputStream()),
+                in,
+                new ByteArrayOutputStream(),
+                StandardCharsets.UTF_8,
+                SignalHandler.SIG_DFL,
+                true);
+        terminalReference.set(terminal);
+        try {
+            terminal.resume();
+            in.write(new byte[] {'A', 'B'});
+            masterOutput.awaitFlush();
+
+            terminal.resume();
+
+            assertEquals("AB", masterOutput.awaitBytes(2));
+        } finally {
+            masterOutput.releaseFlush();
             terminal.close();
         }
     }
@@ -684,6 +742,28 @@ class PosixPtyTerminalPumpTest {
         }
     }
 
+    private static class InterruptIgnoringInputStream extends InputStream {
+        private boolean closed;
+
+        @Override
+        public synchronized int read() {
+            while (!closed) {
+                try {
+                    wait();
+                } catch (InterruptedException e) {
+                    // Keep blocking until closed.
+                }
+            }
+            return -1;
+        }
+
+        @Override
+        public synchronized void close() {
+            closed = true;
+            notifyAll();
+        }
+    }
+
     private static class CapturingOutputStream extends OutputStream {
         private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         private final List<Integer> writeLengths = new ArrayList<>();
@@ -770,6 +850,45 @@ class PosixPtyTerminalPumpTest {
                 throw new IllegalStateException("write failed");
             }
             super.write(b);
+        }
+    }
+
+    private static class BlockingFlushOutputStream extends CapturingOutputStream {
+        private final CountDownLatch flushing = new CountDownLatch(1);
+        private final CountDownLatch release = new CountDownLatch(1);
+        private final Runnable onFirstWrite;
+        private boolean firstWrite = true;
+
+        private BlockingFlushOutputStream(Runnable onFirstWrite) {
+            this.onFirstWrite = onFirstWrite;
+        }
+
+        @Override
+        public synchronized void write(int b) {
+            super.write(b);
+            if (firstWrite) {
+                firstWrite = false;
+                onFirstWrite.run();
+            }
+        }
+
+        @Override
+        public void flush() {
+            flushing.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            super.flush();
+        }
+
+        private void awaitFlush() throws InterruptedException {
+            flushing.await();
+        }
+
+        private void releaseFlush() {
+            release.countDown();
         }
     }
 }
