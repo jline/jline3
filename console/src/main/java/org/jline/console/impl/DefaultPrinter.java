@@ -521,7 +521,7 @@ public class DefaultPrinter extends JlineCommandRegistry implements Printer {
 
     private void highlightAndPrint(int width, SyntaxHighlighter highlighter, String object, boolean doValueHighlight) {
         AttributedStringBuilder asb = new AttributedStringBuilder();
-        List<AttributedString> sas = asb.append(object).columnSplitLength(width);
+        List<AttributedString> sas = asb.append(replaceControlChars(object)).columnSplitLength(width);
         for (AttributedString as : sas) {
             highlight(width, highlighter, as.toString(), doValueHighlight).println(terminal());
         }
@@ -609,7 +609,37 @@ public class DefaultPrinter extends JlineCommandRegistry implements Printer {
     }
 
     private String columnValue(String value) {
-        return value.replaceAll("\r", "CR").replaceAll("\n", "LF");
+        return replaceControlChars(value.replaceAll("\r", "CR").replaceAll("\n", "LF"));
+    }
+
+    /**
+     * Replaces every control character except TAB with a single visible column, so that printed
+     * values and column names cannot emit escape sequences to the terminal. TAB is kept because
+     * the table and list layout is built with {@code AttributedStringBuilder.tabs()}.
+     */
+    private static String replaceControlChars(String text) {
+        StringBuilder sb = null;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            char r;
+            if (c < 0x20 && c != '\t') {
+                r = (char) (0x2400 + c); // Unicode Control Pictures, e.g. U+241B for ESC
+            } else if (c == 0x7f) {
+                r = '\u2421';
+            } else if (c >= 0x80 && c < 0xa0) {
+                r = '\ufffd';
+            } else {
+                if (sb != null) {
+                    sb.append(c);
+                }
+                continue;
+            }
+            if (sb == null) {
+                sb = new StringBuilder(text.length()).append(text, 0, i);
+            }
+            sb.append(r);
+        }
+        return sb != null ? sb.toString() : text;
     }
 
     @SuppressWarnings("unchecked")
@@ -792,7 +822,7 @@ public class DefaultPrinter extends JlineCommandRegistry implements Printer {
             String[] p = name.split("\\.");
             out = p[p.length - 1];
         }
-        return out;
+        return replaceControlChars(out);
     }
 
     private boolean isNumber(String str) {
@@ -1077,7 +1107,7 @@ public class DefaultPrinter extends JlineCommandRegistry implements Printer {
                     row++;
                 }
                 if (highlighter != null && o instanceof String) {
-                    asb.append(highlighter.highlight((String) o));
+                    asb.append(highlighter.highlight(replaceControlChars((String) o)));
                 } else {
                     asb.append(highlightValue(options, null, o));
                 }
@@ -1088,7 +1118,7 @@ public class DefaultPrinter extends JlineCommandRegistry implements Printer {
             for (Object o : collection) {
                 AttributedString as;
                 if (highlighter != null && o instanceof String) {
-                    as = highlighter.highlight((String) o);
+                    as = highlighter.highlight(replaceControlChars((String) o));
                 } else {
                     as = highlightValue(options, null, o);
                 }
@@ -1106,7 +1136,7 @@ public class DefaultPrinter extends JlineCommandRegistry implements Printer {
                     asb = new AttributedStringBuilder().tabs(tabs);
                 }
                 if (highlighter != null && o instanceof String) {
-                    asb.append(highlighter.highlight((String) o));
+                    asb.append(highlighter.highlight(replaceControlChars((String) o)));
                 } else {
                     asb.append(highlightValue(options, null, o));
                 }
@@ -1197,7 +1227,7 @@ public class DefaultPrinter extends JlineCommandRegistry implements Printer {
             if (depth != 0) {
                 asb.append("\t");
             }
-            asb.styled(prntStyle.resolve(".mk"), truncateValue(max, entry.getKey()));
+            asb.styled(prntStyle.resolve(".mk"), truncateValue(max, replaceControlChars(entry.getKey())));
             Object elem = entry.getValue();
             boolean convert = canConvert(elem);
             boolean highlightValue = true;
