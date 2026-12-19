@@ -217,7 +217,7 @@ public class BindingReader {
             return pushBackChar.pop();
         }
         try {
-            int c = bufferedInput.isEmpty() ? NonBlockingReader.READ_EXPIRED : readBufferedInput();
+            int c = bufferedInput.isEmpty() ? NonBlockingReader.READ_EXPIRED : readBufferedInput(false, 0L);
             int s = 0;
             while (c == NonBlockingReader.READ_EXPIRED) {
                 c = reader.read(100L);
@@ -240,26 +240,31 @@ public class BindingReader {
         }
     }
 
-    private int readBufferedInput() throws IOException {
+    private int readBufferedInput(boolean peek, long timeout) throws IOException {
         int ch = bufferedInput.peek();
         // Only the final code unit may need input from the next chunk. Do not
         // read ahead while a paste terminator or interrupt is still queued.
         if (bufferedInput.size() == 1 && ch >= Character.MIN_HIGH_SURROGATE && ch <= Character.MAX_HIGH_SURROGATE) {
             int next;
             try {
-                next = reader.read();
+                next = peek ? reader.peek(timeout) : reader.read();
             } catch (ClosedException e) {
-                return bufferedInput.pop();
+                return peek ? ch : bufferedInput.pop();
+            }
+            if (peek && next == NonBlockingReader.READ_EXPIRED) {
+                return next;
             }
             if (next >= 0 && Character.isLowSurrogate((char) next)) {
-                bufferedInput.pop();
+                if (!peek) {
+                    bufferedInput.pop();
+                }
                 return Character.toCodePoint((char) ch, (char) next);
             }
-            if (next >= 0) {
+            if (!peek && next >= 0) {
                 bufferedInput.addLast(next);
             }
         }
-        return bufferedInput.pop();
+        return peek ? ch : bufferedInput.pop();
     }
 
     /**
@@ -313,11 +318,8 @@ public class BindingReader {
         if (!pushBackChar.isEmpty()) {
             return pushBackChar.peek();
         }
-        if (!bufferedInput.isEmpty()) {
-            return bufferedInput.peek();
-        }
         try {
-            return reader.peek(timeout);
+            return bufferedInput.isEmpty() ? reader.peek(timeout) : readBufferedInput(true, timeout);
         } catch (ClosedException e) {
             throw new EndOfFileException(e);
         } catch (InterruptedIOException e) {

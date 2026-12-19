@@ -23,6 +23,7 @@ import org.jline.terminal.Size;
 import org.jline.terminal.Terminal;
 import org.jline.terminal.impl.DumbTerminal;
 import org.jline.utils.NonBlocking;
+import org.jline.utils.NonBlockingPumpReader;
 import org.jline.utils.NonBlockingReader;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -87,6 +88,36 @@ class BindingReaderTest {
         assertEquals(text, reader.readStringUntil("end"));
         assertEquals('X', reader.peekCharacter(100));
         assertEquals('X', reader.readCharacter());
+    }
+
+    @Test
+    void peekAtSupplementaryCharacterAcrossPasteBoundary() throws IOException {
+        for (int length : new int[] {27, 28}) {
+            String prefix = "a".repeat(length);
+            String text = prefix + "end\uD83D\uDE03Z";
+            try (NonBlockingReader input = NonBlocking.nonBlocking("paste", new StringReader(text))) {
+                BindingReader reader = new BindingReader(input);
+                assertEquals(prefix, reader.readStringUntil("end"));
+                assertEquals(0x1F603, reader.peekCharacter(1000));
+                assertEquals(0x1F603, reader.peekCharacter(1000));
+                assertEquals(0x1F603, reader.readCharacter());
+                assertEquals('Z', reader.readCharacter());
+            }
+        }
+    }
+
+    @Test
+    void timedPeekPreservesBufferedHighSurrogate() throws IOException {
+        try (NonBlockingPumpReader input = NonBlocking.nonBlockingPumpReader()) {
+            input.getWriter().write("abcend\uD83D");
+            BindingReader reader = new BindingReader(input);
+            assertEquals("abc", reader.readStringUntil("end"));
+            assertEquals(NonBlockingReader.READ_EXPIRED, reader.peekCharacter(1));
+            input.getWriter().write("\uDE03Z");
+            assertEquals(0x1F603, reader.peekCharacter(1000));
+            assertEquals(0x1F603, reader.readCharacter());
+            assertEquals('Z', reader.readCharacter());
+        }
     }
 
     @Test
