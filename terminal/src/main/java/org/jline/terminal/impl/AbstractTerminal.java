@@ -232,20 +232,24 @@ public abstract class AbstractTerminal implements TerminalExt {
      * Native and explicitly raised signals still go to the handler.
      */
     @FunctionalInterface
-    public interface InputAwareSignalHandler extends SignalHandler {}
+    public interface InputAwareSignalHandler extends SignalHandler {
+        /** Called before the signal character is passed to the input stream. */
+        default void handleInput(int ch) {}
+    }
 
-    protected void raiseSoftwareSignal(Signal signal) {
-        raise(signal, true);
+    protected void raiseSoftwareSignal(Signal signal, int ch) {
+        raise(signal, ch);
     }
 
     public void raise(Signal signal) {
-        raise(signal, false);
+        raise(signal, -1);
     }
 
-    private void raise(Signal signal, boolean passedThrough) {
+    private void raise(Signal signal, int ch) {
         Objects.requireNonNull(signal);
         SignalHandler handler = handlers.get(signal);
-        if (passedThrough && handler instanceof InputAwareSignalHandler) {
+        if (ch >= 0 && handler instanceof InputAwareSignalHandler) {
+            ((InputAwareSignalHandler) handler).handleInput(ch);
             return;
         }
         if (handler == SignalHandler.SIG_DFL) {

@@ -56,6 +56,11 @@ public class BindingReader {
         this.reader = reader;
     }
 
+    /** Return true to interrupt a read at this input character. */
+    protected boolean isInterrupt(int ch) {
+        return false;
+    }
+
     /**
      * Read from the input stream and decode an operation from the key map.
      *
@@ -183,11 +188,20 @@ public class BindingReader {
         StringBuilder sb = new StringBuilder();
         if (!pushBackChar.isEmpty()) {
             pushBackChar.forEach(sb::appendCodePoint);
+            pushBackChar.clear();
         }
         try {
             char[] buf = new char[64];
+            int checked = 0;
             while (true) {
-                int idx = sb.indexOf(sequence, Math.max(0, sb.length() - buf.length - sequence.length()));
+                int idx = sb.indexOf(sequence, Math.max(0, checked - sequence.length()));
+                int end = idx >= 0 ? idx : sb.length();
+                while (checked < end) {
+                    if (isInterrupt(sb.charAt(checked++))) {
+                        runMacro(sb.substring(checked));
+                        throw new InterruptedIOException();
+                    }
+                }
                 if (idx >= 0) {
                     String rem = sb.substring(idx + sequence.length());
                     runMacro(rem);
@@ -220,11 +234,8 @@ public class BindingReader {
      * @throws IOError if the read is interrupted ({@link InterruptedIOException})
      */
     public int readCharacter() {
-        if (!pushBackChar.isEmpty()) {
-            return pushBackChar.pop();
-        }
         try {
-            int c = NonBlockingReader.READ_EXPIRED;
+            int c = pushBackChar.isEmpty() ? NonBlockingReader.READ_EXPIRED : pushBackChar.pop();
             int s = 0;
             while (c == NonBlockingReader.READ_EXPIRED) {
                 c = reader.read(100L);
@@ -232,6 +243,10 @@ public class BindingReader {
                     s = c;
                     c = NonBlockingReader.READ_EXPIRED;
                 }
+            }
+            if (c >= 0 && isInterrupt(c)) {
+                opBuffer.setLength(0);
+                throw new InterruptedIOException();
             }
             return s != 0 ? Character.toCodePoint((char) s, (char) c) : c;
         } catch (ClosedException e) {

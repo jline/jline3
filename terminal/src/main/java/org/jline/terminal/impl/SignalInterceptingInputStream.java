@@ -11,7 +11,7 @@ package org.jline.terminal.impl;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.util.function.Consumer;
+import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 
 import org.jline.terminal.Attributes;
@@ -28,10 +28,10 @@ import org.jline.terminal.Terminal.Signal;
 class SignalInterceptingInputStream extends FilterInputStream {
 
     private final Supplier<Attributes> attributesSupplier;
-    private final Consumer<Signal> signalRaiser;
+    private final BiConsumer<Signal, Integer> signalRaiser;
 
     SignalInterceptingInputStream(
-            InputStream in, Supplier<Attributes> attributesSupplier, Consumer<Signal> signalRaiser) {
+            InputStream in, Supplier<Attributes> attributesSupplier, BiConsumer<Signal, Integer> signalRaiser) {
         super(in);
         this.attributesSupplier = attributesSupplier;
         this.signalRaiser = signalRaiser;
@@ -73,13 +73,13 @@ class SignalInterceptingInputStream extends FilterInputStream {
 
     private void raiseIfSignal(int b, Attributes attr) {
         if (b == attr.getControlChar(Attributes.ControlChar.VINTR)) {
-            signalRaiser.accept(Signal.INT);
+            signalRaiser.accept(Signal.INT, b);
         } else if (b == attr.getControlChar(Attributes.ControlChar.VQUIT)) {
-            signalRaiser.accept(Signal.QUIT);
+            signalRaiser.accept(Signal.QUIT, b);
         } else if (b == attr.getControlChar(Attributes.ControlChar.VSUSP)) {
-            signalRaiser.accept(Signal.TSTP);
+            signalRaiser.accept(Signal.TSTP, b);
         } else if (b == attr.getControlChar(Attributes.ControlChar.VSTATUS)) {
-            signalRaiser.accept(Signal.INFO);
+            signalRaiser.accept(Signal.INFO, b);
         }
     }
 }

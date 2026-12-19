@@ -12,6 +12,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 
@@ -45,16 +46,47 @@ class LineReaderInterruptTest {
 
     @Test
     void oneCtrlCInterruptsOnlyOneLine() throws Exception {
-        byte[] keys = {CTRL_C, 'o', 'k', '\n'};
+        assertInterrupt("abc", CTRL_C, false);
+    }
+
+    @Test
+    void interruptDuringUnterminatedPastePreservesFollowingInput() throws Exception {
+        assertInterrupt("abc\033[200~pasted", CTRL_C, false);
+    }
+
+    @Test
+    void interruptDuringViSearchPreservesFollowingInput() throws Exception {
+        assertInterrupt("abc\033/search", CTRL_C, true);
+    }
+
+    @Test
+    void interruptCharacterChangedAfterReaderConstruction() throws Exception {
+        assertInterrupt("abc", 7, false);
+    }
+
+    @Test
+    void consecutiveInterruptsInBufferedPaste() throws Exception {
+        assertInterrupt("abc\033[200~pasted", 7, false, 2);
+    }
+
+    private void assertInterrupt(String prefix, int vintr, boolean vi) throws Exception {
+        assertInterrupt(prefix, vintr, vi, 1);
+    }
+
+    private void assertInterrupt(String prefix, int vintr, boolean vi, int count) throws Exception {
+        String interrupts = Character.toString((char) vintr).repeat(count);
+        byte[] keys = (prefix + interrupts + "ok\n").getBytes(StandardCharsets.US_ASCII);
         ByteArrayInputStream sequence = new ByteArrayInputStream(keys);
         try (Terminal terminal = new DumbTerminal("test", "ansi", sequence, new ByteArrayOutputStream(), null) {
             @Override
             public Attributes enterRawMode() {
                 Attributes saved = super.enterRawMode();
-                // Force the ordering from #2488: the signal arrives before the byte is read.
                 if (sequence.available() == keys.length) {
-                    raiseSoftwareSignal(Signal.INT);
-                    assertFalse(Thread.interrupted(), "The key binding will handle the input byte");
+                    // A single buffered read may announce VINTR before the nested read begins.
+                    for (int i = 0; i < count; i++) {
+                        raiseSoftwareSignal(Signal.INT, saved.getControlChar(Attributes.ControlChar.VINTR));
+                    }
+                    assertFalse(Thread.interrupted(), "The reader will handle the input byte");
                     raise(Signal.INT);
                     assertTrue(Thread.interrupted(), "A standalone signal still interrupts the reader");
                 }
@@ -65,7 +97,16 @@ class LineReaderInterruptTest {
             attr.setControlChar(Attributes.ControlChar.VINTR, CTRL_C);
             terminal.setAttributes(attr);
             LineReader reader = LineReaderBuilder.builder().terminal(terminal).build();
-            assertThrows(UserInterruptException.class, () -> reader.readLine());
+            if (vi) {
+                reader.getKeyMaps().put(LineReader.MAIN, reader.getKeyMaps().get(LineReader.VIINS));
+            }
+            attr.setControlChar(Attributes.ControlChar.VINTR, vintr);
+            terminal.setAttributes(attr);
+            UserInterruptException ex = assertThrows(UserInterruptException.class, () -> reader.readLine());
+            assertEquals("abc", ex.getPartialLine());
+            for (int i = 1; i < count; i++) {
+                assertThrows(UserInterruptException.class, () -> reader.readLine());
+            }
             assertEquals("ok", reader.readLine());
         }
     }

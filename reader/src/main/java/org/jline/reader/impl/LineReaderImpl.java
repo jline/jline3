@@ -21,6 +21,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.*;
@@ -236,6 +237,10 @@ public class LineReaderImpl implements LineReader, Flushable {
 
     // Reading buffers
     protected final BindingReader bindingReader;
+    // A buffered read can announce several interrupt characters before the first is consumed.
+    private final Queue<Integer> softwareInterrupts = new ConcurrentLinkedQueue<>();
+    private int boundInterrupt = -1;
+    private boolean readingCommand;
 
     /**
      * VI character find
@@ -367,7 +372,23 @@ public class LineReaderImpl implements LineReader, Flushable {
         undo = new UndoTree<>(this::setBuffer);
         builtinWidgets = builtinWidgets();
         widgets = new HashMap<>(builtinWidgets);
-        bindingReader = new BindingReader(terminal.reader());
+        bindingReader = new BindingReader(terminal.reader()) {
+            @Override
+            protected boolean isInterrupt(int ch) {
+                // Nested consumers (e.g. vi search and paste) do not run the interrupt widget.
+                // Only defer to the main keymap for the character it was configured for.
+                Integer next = softwareInterrupts.peek();
+                if (next == null || next != ch) {
+                    return false;
+                }
+                softwareInterrupts.remove();
+                if (!readingCommand || opBuffer.length() != 0) {
+                    return true;
+                }
+                Binding binding = getKeys().getBound(Character.toString((char) ch));
+                return binding == null || (ch != boundInterrupt && !new Reference(INTERRUPT).equals(binding));
+            }
+        };
 
         String inputRc = getString(INPUT_RC_FILE_NAME, null);
         if (inputRc != null) {
@@ -746,7 +767,13 @@ public class LineReaderImpl implements LineReader, Flushable {
                 if (isInViCmdMode() && regionActive != RegionType.NONE) {
                     local = keyMaps.get(VISUAL);
                 }
-                Binding o = readBinding(getKeys(), local);
+                Binding o;
+                readingCommand = true;
+                try {
+                    o = readBinding(getKeys(), local);
+                } finally {
+                    readingCommand = false;
+                }
                 if (o == null) {
                     throw new EndOfFileException().partialLine(buf.length() > 0 ? buf.toString() : null);
                 }
@@ -866,7 +893,17 @@ public class LineReaderImpl implements LineReader, Flushable {
         // A raw-mode VINTR byte is also delivered to the keymap. Interrupting the
         // waiting thread first can leave that byte queued for the next readLine.
         if (!isTerminalDumb() && getBoolean(BIND_TTY_SPECIAL_CHARS, true)) {
-            return terminal.handle(Signal.INT, (InputAwareSignalHandler) handler::handle);
+            return terminal.handle(Signal.INT, new InputAwareSignalHandler() {
+                @Override
+                public void handle(Signal signal) {
+                    handler.handle(signal);
+                }
+
+                @Override
+                public void handleInput(int ch) {
+                    softwareInterrupts.add(ch);
+                }
+            });
         }
         return terminal.handle(Signal.INT, handler);
     }
@@ -6777,6 +6814,7 @@ public class LineReaderImpl implements LineReader, Flushable {
 
         if (getBoolean(BIND_TTY_SPECIAL_CHARS, true)) {
             Attributes attr = terminal.getAttributes();
+            boundInterrupt = attr == null ? -1 : attr.getControlChar(ControlChar.VINTR);
             bindConsoleChars(keyMaps.get(EMACS), attr);
             bindConsoleChars(keyMaps.get(VIINS), attr);
             bindConsoleChars(keyMaps.get(VICMD), attr);
