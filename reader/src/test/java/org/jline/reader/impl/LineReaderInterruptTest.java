@@ -19,6 +19,7 @@ import java.util.concurrent.TimeUnit;
 import org.jline.reader.LineReader;
 import org.jline.reader.LineReaderBuilder;
 import org.jline.reader.UserInterruptException;
+import org.jline.reader.Widget;
 import org.jline.terminal.Attributes;
 import org.jline.terminal.Size;
 import org.jline.terminal.Terminal;
@@ -69,6 +70,34 @@ class LineReaderInterruptTest {
         assertInterrupt("abc\033[200~pasted", 7, false, 2);
     }
 
+    @Test
+    void configuredInterruptPrefixesReachTheirWidgets() throws Exception {
+        byte[] keys = "a\003xb\030\003c\n".getBytes(StandardCharsets.US_ASCII);
+        try (Terminal terminal =
+                new DumbTerminal("test", "ansi", new ByteArrayInputStream(keys), new ByteArrayOutputStream(), null) {
+                    @Override
+                    public Attributes enterRawMode() {
+                        Attributes saved = super.enterRawMode();
+                        raiseSoftwareSignal(Signal.INT, CTRL_C);
+                        raiseSoftwareSignal(Signal.INT, CTRL_C);
+                        return saved;
+                    }
+                }) {
+            Attributes attr = terminal.getAttributes();
+            attr.setControlChar(Attributes.ControlChar.VINTR, CTRL_C);
+            terminal.setAttributes(attr);
+            LineReader reader = LineReaderBuilder.builder().terminal(terminal).build();
+            var keysMap = reader.getKeyMaps().get(LineReader.MAIN);
+            keysMap.unbind("\003");
+            Widget insert = () -> {
+                reader.getBuffer().write("#");
+                return true;
+            };
+            keysMap.bind(insert, "\003x", "\030\003");
+            assertEquals("a#b#c", reader.readLine());
+        }
+    }
+
     private void assertInterrupt(String prefix, int vintr, boolean vi) throws Exception {
         assertInterrupt(prefix, vintr, vi, 1);
     }
@@ -99,6 +128,10 @@ class LineReaderInterruptTest {
             LineReader reader = LineReaderBuilder.builder().terminal(terminal).build();
             if (vi) {
                 reader.getKeyMaps().put(LineReader.MAIN, reader.getKeyMaps().get(LineReader.VIINS));
+            }
+            if (vintr == 7) {
+                // A synthetic Ctrl+G runs SEND_BREAK, not the real input's pending interrupt.
+                reader.runMacro("before\007");
             }
             attr.setControlChar(Attributes.ControlChar.VINTR, vintr);
             terminal.setAttributes(attr);

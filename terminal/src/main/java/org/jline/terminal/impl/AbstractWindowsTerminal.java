@@ -651,6 +651,7 @@ public abstract class AbstractWindowsTerminal<Console> extends AbstractTerminal 
     }
 
     public void processInputChar(char c) throws IOException {
+        Signal softwareSignal = null;
         if (attributes.getLocalFlag(Attributes.LocalFlag.ISIG)) {
             if (c == attributes.getControlChar(Attributes.ControlChar.VINTR)) {
                 raise(Signal.INT);
@@ -670,15 +671,29 @@ public abstract class AbstractWindowsTerminal<Console> extends AbstractTerminal 
             // keymap can also handle it (e.g. the INTERRUPT widget).
             // This mirrors SignalInterceptingInputStream used on POSIX terminals.
             if (c == attributes.getControlChar(Attributes.ControlChar.VINTR)) {
-                raiseSoftwareSignal(Signal.INT, c);
+                softwareSignal = Signal.INT;
             } else if (c == attributes.getControlChar(Attributes.ControlChar.VQUIT)) {
-                raiseSoftwareSignal(Signal.QUIT, c);
+                softwareSignal = Signal.QUIT;
             } else if (c == attributes.getControlChar(Attributes.ControlChar.VSUSP)) {
-                raiseSoftwareSignal(Signal.TSTP, c);
+                softwareSignal = Signal.TSTP;
             } else if (c == attributes.getControlChar(Attributes.ControlChar.VSTATUS)) {
-                raiseSoftwareSignal(Signal.INFO, c);
+                softwareSignal = Signal.INFO;
             }
         }
+        int normalized = normalizeInput(c);
+        if (softwareSignal != null) {
+            if (normalized < 0) {
+                raise(softwareSignal);
+            } else {
+                raiseSoftwareSignal(softwareSignal, normalized);
+            }
+        }
+        if (normalized >= 0) {
+            slaveInputPipe.write(normalized);
+        }
+    }
+
+    private int normalizeInput(char c) {
         if (attributes.getInputFlag(Attributes.InputFlag.INORMEOL)) {
             if (c == '\r') {
                 skipNextLf = true;
@@ -686,14 +701,14 @@ public abstract class AbstractWindowsTerminal<Console> extends AbstractTerminal 
             } else if (c == '\n') {
                 if (skipNextLf) {
                     skipNextLf = false;
-                    return;
+                    return -1;
                 }
             } else {
                 skipNextLf = false;
             }
         } else if (c == '\r') {
             if (attributes.getInputFlag(Attributes.InputFlag.IGNCR)) {
-                return;
+                return -1;
             }
             if (attributes.getInputFlag(Attributes.InputFlag.ICRNL)) {
                 c = '\n';
@@ -705,7 +720,7 @@ public abstract class AbstractWindowsTerminal<Console> extends AbstractTerminal 
         //            processOutputByte(c);
         //            masterOutput.flush();
         //        }
-        slaveInputPipe.write(c);
+        return c;
     }
 
     @Override

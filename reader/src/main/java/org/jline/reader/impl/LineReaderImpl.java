@@ -382,11 +382,13 @@ public class LineReaderImpl implements LineReader, Flushable {
                     return false;
                 }
                 softwareInterrupts.remove();
-                if (!readingCommand || opBuffer.length() != 0) {
+                if (!readingCommand) {
                     return true;
                 }
-                Binding binding = getKeys().getBound(Character.toString((char) ch));
-                return binding == null || (ch != boundInterrupt && !new Reference(INTERRUPT).equals(binding));
+                int[] remaining = new int[1];
+                Binding binding = getKeys().getBound(opBuffer.toString() + (char) ch, remaining);
+                // A negative remainder means the sequence is a valid key prefix.
+                return remaining[0] > 0 || (ch != boundInterrupt && !new Reference(INTERRUPT).equals(binding));
             }
         };
 

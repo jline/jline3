@@ -73,6 +73,16 @@ class BindingReaderTest {
     }
 
     @Test
+    void bufferedPastePreservesSupplementaryCharactersAndFollowingKeys() {
+        String text = "a".repeat(30) + "\uD834\uDD21";
+        in.setIn(new ByteArrayInputStream((text + "endX").getBytes(StandardCharsets.UTF_8)));
+        BindingReader reader = new BindingReader(terminal.reader());
+        assertEquals(text, reader.readStringUntil("end"));
+        assertEquals('X', reader.peekCharacter(100));
+        assertEquals('X', reader.readCharacter());
+    }
+
+    @Test
     void testBindingReaderReadString() {
         in.setIn(new ByteArrayInputStream("\uD834\uDD21abc0123456789defg".getBytes(StandardCharsets.UTF_8)));
         BindingReader reader = new BindingReader(terminal.reader());

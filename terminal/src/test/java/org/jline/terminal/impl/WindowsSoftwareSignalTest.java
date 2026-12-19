@@ -174,6 +174,42 @@ class WindowsSoftwareSignalTest {
     }
 
     @Test
+    void interruptTracksCarriageReturnNormalization() throws Exception {
+        System.setProperty(PROP_SOFTWARE_SIGNALS, "true");
+        try (AbstractWindowsTerminal<?> terminal = createTestTerminal(false)) {
+            terminal.enterRawMode();
+            Attributes attr = terminal.getAttributes();
+            attr.setControlChar(Attributes.ControlChar.VINTR, '\r');
+            attr.setInputFlag(Attributes.InputFlag.INORMEOL, true);
+            terminal.setAttributes(attr);
+            AtomicReference<Signal> direct = new AtomicReference<>();
+            AtomicReference<Integer> passed = new AtomicReference<>();
+            terminal.handle(Signal.INT, new AbstractTerminal.InputAwareSignalHandler() {
+                @Override
+                public void handle(Signal signal) {
+                    direct.set(signal);
+                }
+
+                @Override
+                public void handleInput(int ch) {
+                    passed.set(ch);
+                }
+            });
+            terminal.processInputChar('\r');
+            assertEquals((int) '\n', passed.getAndSet(null));
+            assertEquals('\n', terminal.reader().read(100));
+            assertNull(direct.get());
+
+            attr.setInputFlag(Attributes.InputFlag.INORMEOL, false);
+            attr.setInputFlag(Attributes.InputFlag.IGNCR, true);
+            terminal.setAttributes(attr);
+            terminal.processInputChar('\r');
+            assertEquals(Signal.INT, direct.get());
+            assertNull(passed.get());
+        }
+    }
+
+    @Test
     void testCtrlCNotRaisedInRawModeWhenSoftwareSignalsDisabled() throws Exception {
         System.setProperty(PROP_SOFTWARE_SIGNALS, "false");
         try (AbstractWindowsTerminal<?> terminal = createTestTerminal(false)) {
