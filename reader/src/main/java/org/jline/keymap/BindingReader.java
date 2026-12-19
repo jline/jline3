@@ -217,7 +217,7 @@ public class BindingReader {
             return pushBackChar.pop();
         }
         try {
-            int c = bufferedInput.isEmpty() ? NonBlockingReader.READ_EXPIRED : bufferedInput.pop();
+            int c = bufferedInput.isEmpty() ? NonBlockingReader.READ_EXPIRED : readBufferedInput();
             int s = 0;
             while (c == NonBlockingReader.READ_EXPIRED) {
                 c = reader.read(100L);
@@ -240,6 +240,28 @@ public class BindingReader {
         }
     }
 
+    private int readBufferedInput() throws IOException {
+        int ch = bufferedInput.peek();
+        // Only the final code unit may need input from the next chunk. Do not
+        // read ahead while a paste terminator or interrupt is still queued.
+        if (bufferedInput.size() == 1 && ch >= Character.MIN_HIGH_SURROGATE && ch <= Character.MAX_HIGH_SURROGATE) {
+            int next;
+            try {
+                next = reader.read();
+            } catch (ClosedException e) {
+                return bufferedInput.pop();
+            }
+            if (next >= 0 && Character.isLowSurrogate((char) next)) {
+                bufferedInput.pop();
+                return Character.toCodePoint((char) ch, (char) next);
+            }
+            if (next >= 0) {
+                bufferedInput.addLast(next);
+            }
+        }
+        return bufferedInput.pop();
+    }
+
     /**
      * Reads a single character (Unicode code point) from the input stream with buffering.
      * <p>
@@ -259,30 +281,10 @@ public class BindingReader {
                 if (l <= 0) {
                     return -1;
                 }
-                int s = 0;
                 for (int i = 0; i < l; ) {
-                    int c = buf[i++];
-                    if (Character.isHighSurrogate((char) c)) {
-                        s = c;
-                        if (i < l) {
-                            c = buf[i++];
-                            bufferedInput.addLast(Character.toCodePoint((char) s, (char) c));
-                            s = 0;
-                        } else {
-                            break;
-                        }
-                    } else {
-                        s = 0;
-                        bufferedInput.addLast(c);
-                    }
-                }
-                if (s != 0) {
-                    int c = reader.read();
-                    if (c >= 0) {
-                        bufferedInput.addLast(Character.toCodePoint((char) s, (char) c));
-                    } else {
-                        return -1;
-                    }
+                    int ch = Character.codePointAt(buf, i, l);
+                    bufferedInput.addLast(ch);
+                    i += Character.charCount(ch);
                 }
             }
             return readCharacter();
