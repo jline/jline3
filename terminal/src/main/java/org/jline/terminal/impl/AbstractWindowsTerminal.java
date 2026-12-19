@@ -670,13 +670,13 @@ public abstract class AbstractWindowsTerminal<Console> extends AbstractTerminal 
             // keymap can also handle it (e.g. the INTERRUPT widget).
             // This mirrors SignalInterceptingInputStream used on POSIX terminals.
             if (c == attributes.getControlChar(Attributes.ControlChar.VINTR)) {
-                raise(Signal.INT);
+                raiseSoftwareSignal(Signal.INT);
             } else if (c == attributes.getControlChar(Attributes.ControlChar.VQUIT)) {
-                raise(Signal.QUIT);
+                raiseSoftwareSignal(Signal.QUIT);
             } else if (c == attributes.getControlChar(Attributes.ControlChar.VSUSP)) {
-                raise(Signal.TSTP);
+                raiseSoftwareSignal(Signal.TSTP);
             } else if (c == attributes.getControlChar(Attributes.ControlChar.VSTATUS)) {
-                raise(Signal.INFO);
+                raiseSoftwareSignal(Signal.INFO);
             }
         }
         if (attributes.getInputFlag(Attributes.InputFlag.INORMEOL)) {

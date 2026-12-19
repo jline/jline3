@@ -157,6 +157,23 @@ class WindowsSoftwareSignalTest {
     }
 
     @Test
+    void testCtrlCHandledOnceByInputAwareHandler() throws Exception {
+        System.setProperty(PROP_SOFTWARE_SIGNALS, "true");
+        try (AbstractWindowsTerminal<?> terminal = createTestTerminal(false)) {
+            terminal.enterRawMode();
+            AtomicReference<Signal> received = new AtomicReference<>();
+            terminal.handle(Signal.INT, (AbstractTerminal.InputAwareSignalHandler) received::set);
+
+            terminal.processInputChar('\3');
+            assertNull(received.get());
+            assertEquals('\3', terminal.reader().read(100));
+
+            terminal.raise(Signal.INT);
+            assertEquals(Signal.INT, received.get());
+        }
+    }
+
+    @Test
     void testCtrlCNotRaisedInRawModeWhenSoftwareSignalsDisabled() throws Exception {
         System.setProperty(PROP_SOFTWARE_SIGNALS, "false");
         try (AbstractWindowsTerminal<?> terminal = createTestTerminal(false)) {

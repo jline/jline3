@@ -102,8 +102,9 @@ public abstract class AbstractUnixSysTerminal extends AbstractTerminal {
         boolean softwareSignals = Boolean.parseBoolean(System.getProperty(PROP_SOFTWARE_SIGNALS, "true"));
 
         InputStream stdin = new NonCloseableInputStream(new FileInputStream(FileDescriptor.in));
-        InputStream wrappedStdin =
-                softwareSignals ? new SignalInterceptingInputStream(stdin, () -> cachedAttributes, this::raise) : stdin;
+        InputStream wrappedStdin = softwareSignals
+                ? new SignalInterceptingInputStream(stdin, () -> cachedAttributes, this::raiseSoftwareSignal)
+                : stdin;
         this.input = NonBlocking.nonBlocking(getName(), wrappedStdin);
         IntUnaryOperator pollFn = createPollFunction();
         if (pollFn != null) {

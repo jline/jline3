@@ -40,6 +40,7 @@ import org.jline.terminal.*;
 import org.jline.terminal.Attributes.ControlChar;
 import org.jline.terminal.Terminal.Signal;
 import org.jline.terminal.Terminal.SignalHandler;
+import org.jline.terminal.impl.AbstractTerminal.InputAwareSignalHandler;
 import org.jline.terminal.impl.AbstractWindowsTerminal;
 import org.jline.terminal.impl.KittyKeyboardSupport;
 import org.jline.terminal.impl.MouseSupport;
@@ -700,7 +701,7 @@ public class LineReaderImpl implements LineReader, Flushable {
 
                 this.reading = true;
 
-                previousIntrHandler = terminal.handle(Signal.INT, signal -> readLineThread.interrupt());
+                previousIntrHandler = handleInterrupt(signal -> readLineThread.interrupt());
                 previousWinchHandler = terminal.handle(Signal.WINCH, this::handleSignal);
                 previousContHandler = terminal.handle(Signal.CONT, this::handleSignal);
                 originalAttributes = terminal.enterRawMode();
@@ -833,7 +834,7 @@ public class LineReaderImpl implements LineReader, Flushable {
                     yankBuffer = savedYankBuffer;
                 }
 
-                Terminal.SignalHandler tmpHandler = terminal.handle(Signal.INT, s -> interrupted.set(true));
+                Terminal.SignalHandler tmpHandler = handleInterrupt(s -> interrupted.set(true));
                 if (previousIntrHandler == null) {
                     previousIntrHandler = tmpHandler;
                 }
@@ -859,6 +860,15 @@ public class LineReaderImpl implements LineReader, Flushable {
                 }
             }
         }
+    }
+
+    private SignalHandler handleInterrupt(SignalHandler handler) {
+        // A raw-mode VINTR byte is also delivered to the keymap. Interrupting the
+        // waiting thread first can leave that byte queued for the next readLine.
+        if (!isTerminalDumb() && getBoolean(BIND_TTY_SPECIAL_CHARS, true)) {
+            return terminal.handle(Signal.INT, (InputAwareSignalHandler) handler::handle);
+        }
+        return terminal.handle(Signal.INT, handler);
     }
 
     private boolean isTerminalDumb() {

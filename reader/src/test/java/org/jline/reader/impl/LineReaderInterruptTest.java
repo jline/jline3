@@ -8,6 +8,7 @@
  */
 package org.jline.reader.impl;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
@@ -17,14 +18,18 @@ import java.util.concurrent.TimeUnit;
 import org.jline.reader.LineReader;
 import org.jline.reader.LineReaderBuilder;
 import org.jline.reader.UserInterruptException;
+import org.jline.terminal.Attributes;
 import org.jline.terminal.Size;
 import org.jline.terminal.Terminal;
 import org.jline.terminal.TerminalBuilder;
+import org.jline.terminal.impl.DumbTerminal;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Verifies that the thread interrupt flag is cleared after a
@@ -38,19 +43,40 @@ class LineReaderInterruptTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
     private static final long INPUT_DELAY_MS = 200;
 
+    @Test
+    void oneCtrlCInterruptsOnlyOneLine() throws Exception {
+        byte[] keys = {CTRL_C, 'o', 'k', '\n'};
+        ByteArrayInputStream sequence = new ByteArrayInputStream(keys);
+        try (Terminal terminal = new DumbTerminal("test", "ansi", sequence, new ByteArrayOutputStream(), null) {
+            @Override
+            public Attributes enterRawMode() {
+                Attributes saved = super.enterRawMode();
+                // Force the ordering from #2488: the signal arrives before the byte is read.
+                if (sequence.available() == keys.length) {
+                    raiseSoftwareSignal(Signal.INT);
+                    assertFalse(Thread.interrupted(), "The key binding will handle the input byte");
+                    raise(Signal.INT);
+                    assertTrue(Thread.interrupted(), "A standalone signal still interrupts the reader");
+                }
+                return saved;
+            }
+        }) {
+            Attributes attr = terminal.getAttributes();
+            attr.setControlChar(Attributes.ControlChar.VINTR, CTRL_C);
+            terminal.setAttributes(attr);
+            LineReader reader = LineReaderBuilder.builder().terminal(terminal).build();
+            assertThrows(UserInterruptException.class, () -> reader.readLine());
+            assertEquals("ok", reader.readLine());
+        }
+    }
+
     /**
      * Pressing Ctrl-C during readLine() should throw UserInterruptException
      * and leave the thread's interrupt flag clear so that a subsequent
      * readLine() call works without requiring Thread.interrupted() first.
      *
-     * <p>This simulates the behaviour of {@code SignalInterceptingInputStream}
-     * used on native (FFM/JNI) terminals: it raises {@code Signal.INT} on the
-     * reader thread (which sets the interrupt flag via the LineReader's signal
-     * handler) and then passes 0x03 through so the INTERRUPT widget fires.
-     * With a plain {@code LineDisciplineTerminal} created via
-     * {@code TerminalBuilder.streams()}, ISIG is cleared in raw mode and the
-     * terminal does not raise the signal itself, so we call
-     * {@code terminal.raise(Signal.INT)} explicitly to exercise the same path.
+     * <p>Exercise an explicit signal followed by a separate input byte.
+     * The terminal does not synthesize a signal for this byte in raw mode.
      */
     @Test
     void interruptFlagClearedAfterUserInterrupt() throws Exception {
@@ -70,9 +96,6 @@ class LineReaderInterruptTest {
 
                 // Send Ctrl-C after a short delay to allow readLine() to
                 // enter raw mode and install the INT signal handler.
-                // Raise Signal.INT first (mimicking SignalInterceptingInputStream)
-                // so the handler sets the thread's interrupt flag, then write
-                // the 0x03 byte so the INTERRUPT widget fires.
                 Thread sender = new Thread(
                         () -> {
                             try {
