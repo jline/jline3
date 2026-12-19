@@ -157,7 +157,8 @@ public class PosixSysTerminal extends AbstractPosixTerminal {
         this.input = NonBlocking.nonBlocking(
                 getName(),
                 softwareSignals
-                        ? new SignalInterceptingInputStream(slaveInput, () -> cachedAttributes, this::raise)
+                        ? new SignalInterceptingInputStream(
+                                slaveInput, () -> cachedAttributes, this::raiseSoftwareSignal)
                         : slaveInput);
         this.output = new FastBufferedOutputStream(pty.getSlaveOutput());
         this.reader = NonBlocking.nonBlocking(getName(), input, inputEncoding());

@@ -227,9 +227,31 @@ public abstract class AbstractTerminal implements TerminalExt {
         return handlers.put(signal, handler);
     }
 
+    /**
+     * A handler that handles the input byte itself when a terminal passes it through.
+     * Native and explicitly raised signals still go to the handler.
+     */
+    @FunctionalInterface
+    public interface InputAwareSignalHandler extends SignalHandler {
+        /** Called before the signal character is passed to the input stream. */
+        default void handleInput(int ch) {}
+    }
+
+    protected void raiseSoftwareSignal(Signal signal, int ch) {
+        raise(signal, ch);
+    }
+
     public void raise(Signal signal) {
+        raise(signal, -1);
+    }
+
+    private void raise(Signal signal, int ch) {
         Objects.requireNonNull(signal);
         SignalHandler handler = handlers.get(signal);
+        if (ch >= 0 && handler instanceof InputAwareSignalHandler) {
+            ((InputAwareSignalHandler) handler).handleInput(ch);
+            return;
+        }
         if (handler == SignalHandler.SIG_DFL) {
             if (status != null && signal == Signal.WINCH) {
                 status.resize();
