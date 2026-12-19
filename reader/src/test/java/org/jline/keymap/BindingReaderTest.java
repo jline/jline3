@@ -10,7 +10,10 @@ package org.jline.keymap;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOError;
 import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 
 import org.jline.reader.Binding;
@@ -19,12 +22,16 @@ import org.jline.reader.impl.ReaderTestSupport.EofPipedInputStream;
 import org.jline.terminal.Size;
 import org.jline.terminal.Terminal;
 import org.jline.terminal.impl.DumbTerminal;
+import org.jline.utils.NonBlocking;
+import org.jline.utils.NonBlockingReader;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BindingReaderTest {
 
@@ -70,6 +77,56 @@ class BindingReaderTest {
         assertEquals(new Reference("foo"), reader.readBinding(keyMap));
         assertEquals("b", reader.getLastBinding());
         assertNull(reader.readBinding(keyMap));
+    }
+
+    @Test
+    void bufferedPastePreservesSupplementaryCharactersAndFollowingKeys() {
+        String text = "a".repeat(30) + "\uD834\uDD21";
+        in.setIn(new ByteArrayInputStream((text + "endX").getBytes(StandardCharsets.UTF_8)));
+        BindingReader reader = new BindingReader(terminal.reader());
+        assertEquals(text, reader.readStringUntil("end"));
+        assertEquals('X', reader.peekCharacter(100));
+        assertEquals('X', reader.readCharacter());
+    }
+
+    @Test
+    void pasteTerminatorPrecedesIncompleteSurrogateAndEof() throws IOException {
+        try (NonBlockingReader input = NonBlocking.nonBlocking("paste", new StringReader("abcendX\uD834"))) {
+            BindingReader reader = new BindingReader(input);
+            assertEquals("abc", reader.readStringUntil("end"));
+            assertEquals('X', reader.readCharacter());
+            assertEquals(0xD834, reader.readCharacterBuffered());
+            assertEquals(-1, reader.readCharacterBuffered());
+            assertEquals(-1, reader.readCharacter());
+        }
+    }
+
+    @Test
+    void bufferedSurrogatesDoNotConsumeUnrelatedKeys() throws IOException {
+        String text = "a".repeat(31) + "\uD834\uDD21";
+        try (NonBlockingReader input = NonBlocking.nonBlocking("paste", new StringReader(text + "\uD834endX"))) {
+            BindingReader reader = new BindingReader(input);
+            assertEquals(text + "\uD834", reader.readStringUntil("end"));
+            assertEquals('X', reader.readCharacter());
+        }
+    }
+
+    @Test
+    void pasteInterruptPrecedesBufferedTailAndEof() throws IOException {
+        try (NonBlockingReader input = NonBlocking.nonBlocking("paste", new StringReader("abc\003X\uD834"))) {
+            BindingReader reader = new BindingReader(input) {
+                @Override
+                protected boolean isInterrupt(int ch) {
+                    return ch == 3;
+                }
+            };
+            IOError error = assertThrows(IOError.class, () -> reader.readStringUntil("end"));
+            assertTrue(error.getCause() instanceof InterruptedIOException);
+            assertEquals('X', reader.peekCharacter(100));
+            assertEquals('X', reader.readCharacterBuffered());
+            assertEquals(0xD834, reader.readCharacter());
+            assertEquals(-1, reader.readCharacterBuffered());
+        }
     }
 
     @Test

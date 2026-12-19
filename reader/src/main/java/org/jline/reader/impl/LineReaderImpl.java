@@ -21,6 +21,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.*;
@@ -40,6 +41,7 @@ import org.jline.terminal.*;
 import org.jline.terminal.Attributes.ControlChar;
 import org.jline.terminal.Terminal.Signal;
 import org.jline.terminal.Terminal.SignalHandler;
+import org.jline.terminal.impl.AbstractTerminal.InputAwareSignalHandler;
 import org.jline.terminal.impl.AbstractWindowsTerminal;
 import org.jline.terminal.impl.KittyKeyboardSupport;
 import org.jline.terminal.impl.MouseSupport;
@@ -235,6 +237,10 @@ public class LineReaderImpl implements LineReader, Flushable {
 
     // Reading buffers
     protected final BindingReader bindingReader;
+    // A buffered read can announce several interrupt characters before the first is consumed.
+    private final Queue<Integer> softwareInterrupts = new ConcurrentLinkedQueue<>();
+    private int boundInterrupt = -1;
+    private boolean readingCommand;
 
     /**
      * VI character find
@@ -366,7 +372,25 @@ public class LineReaderImpl implements LineReader, Flushable {
         undo = new UndoTree<>(this::setBuffer);
         builtinWidgets = builtinWidgets();
         widgets = new HashMap<>(builtinWidgets);
-        bindingReader = new BindingReader(terminal.reader());
+        bindingReader = new BindingReader(terminal.reader()) {
+            @Override
+            protected boolean isInterrupt(int ch) {
+                // Nested consumers (e.g. vi search and paste) do not run the interrupt widget.
+                // Only defer to the main keymap for the character it was configured for.
+                Integer next = softwareInterrupts.peek();
+                if (next == null || next != ch) {
+                    return false;
+                }
+                softwareInterrupts.remove();
+                if (!readingCommand) {
+                    return true;
+                }
+                int[] remaining = new int[1];
+                Binding binding = getKeys().getBound(opBuffer.toString() + (char) ch, remaining);
+                // A negative remainder means the sequence is a valid key prefix.
+                return remaining[0] > 0 || (ch != boundInterrupt && !new Reference(INTERRUPT).equals(binding));
+            }
+        };
 
         String inputRc = getString(INPUT_RC_FILE_NAME, null);
         if (inputRc != null) {
@@ -700,7 +724,7 @@ public class LineReaderImpl implements LineReader, Flushable {
 
                 this.reading = true;
 
-                previousIntrHandler = terminal.handle(Signal.INT, signal -> readLineThread.interrupt());
+                previousIntrHandler = handleInterrupt(signal -> readLineThread.interrupt());
                 previousWinchHandler = terminal.handle(Signal.WINCH, this::handleSignal);
                 previousContHandler = terminal.handle(Signal.CONT, this::handleSignal);
                 originalAttributes = terminal.enterRawMode();
@@ -745,7 +769,13 @@ public class LineReaderImpl implements LineReader, Flushable {
                 if (isInViCmdMode() && regionActive != RegionType.NONE) {
                     local = keyMaps.get(VISUAL);
                 }
-                Binding o = readBinding(getKeys(), local);
+                Binding o;
+                readingCommand = true;
+                try {
+                    o = readBinding(getKeys(), local);
+                } finally {
+                    readingCommand = false;
+                }
                 if (o == null) {
                     throw new EndOfFileException().partialLine(buf.length() > 0 ? buf.toString() : null);
                 }
@@ -833,7 +863,7 @@ public class LineReaderImpl implements LineReader, Flushable {
                     yankBuffer = savedYankBuffer;
                 }
 
-                Terminal.SignalHandler tmpHandler = terminal.handle(Signal.INT, s -> interrupted.set(true));
+                Terminal.SignalHandler tmpHandler = handleInterrupt(s -> interrupted.set(true));
                 if (previousIntrHandler == null) {
                     previousIntrHandler = tmpHandler;
                 }
@@ -859,6 +889,25 @@ public class LineReaderImpl implements LineReader, Flushable {
                 }
             }
         }
+    }
+
+    private SignalHandler handleInterrupt(SignalHandler handler) {
+        // A raw-mode VINTR byte is also delivered to the keymap. Interrupting the
+        // waiting thread first can leave that byte queued for the next readLine.
+        if (!isTerminalDumb() && getBoolean(BIND_TTY_SPECIAL_CHARS, true)) {
+            return terminal.handle(Signal.INT, new InputAwareSignalHandler() {
+                @Override
+                public void handle(Signal signal) {
+                    handler.handle(signal);
+                }
+
+                @Override
+                public void handleInput(int ch) {
+                    softwareInterrupts.add(ch);
+                }
+            });
+        }
+        return terminal.handle(Signal.INT, handler);
     }
 
     private boolean isTerminalDumb() {
@@ -6767,6 +6816,7 @@ public class LineReaderImpl implements LineReader, Flushable {
 
         if (getBoolean(BIND_TTY_SPECIAL_CHARS, true)) {
             Attributes attr = terminal.getAttributes();
+            boundInterrupt = attr == null ? -1 : attr.getControlChar(ControlChar.VINTR);
             bindConsoleChars(keyMaps.get(EMACS), attr);
             bindConsoleChars(keyMaps.get(VIINS), attr);
             bindConsoleChars(keyMaps.get(VICMD), attr);

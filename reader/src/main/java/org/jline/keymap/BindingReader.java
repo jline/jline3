@@ -44,6 +44,8 @@ public class BindingReader {
     protected final StringBuilder opBuffer = new StringBuilder();
     /** Stack for pushing back characters that need to be re-read */
     protected final Deque<Integer> pushBackChar = new ArrayDeque<>();
+    // Keep terminal read-ahead separate from macros, which cannot carry software signals.
+    private final Deque<Integer> bufferedInput = new ArrayDeque<>();
     /** The last key binding that was matched */
     protected String lastBinding;
 
@@ -54,6 +56,11 @@ public class BindingReader {
      */
     public BindingReader(NonBlockingReader reader) {
         this.reader = reader;
+    }
+
+    /** Return true to interrupt a read at this input character. */
+    protected boolean isInterrupt(int ch) {
+        return false;
     }
 
     /**
@@ -181,30 +188,16 @@ public class BindingReader {
      */
     public String readStringUntil(String sequence) {
         StringBuilder sb = new StringBuilder();
-        if (!pushBackChar.isEmpty()) {
-            pushBackChar.forEach(sb::appendCodePoint);
-        }
-        try {
-            char[] buf = new char[64];
-            while (true) {
-                int idx = sb.indexOf(sequence, Math.max(0, sb.length() - buf.length - sequence.length()));
-                if (idx >= 0) {
-                    String rem = sb.substring(idx + sequence.length());
-                    runMacro(rem);
-                    return sb.substring(0, idx);
-                }
-                int l = reader.readBuffered(buf);
-                if (l < 0) {
-                    throw new ClosedException();
-                }
-                sb.append(buf, 0, l);
+        while (true) {
+            int end = sb.length() - sequence.length();
+            if (end >= 0 && sb.indexOf(sequence, end) == end) {
+                return sb.substring(0, end);
             }
-        } catch (ClosedException e) {
-            throw new EndOfFileException(e);
-        } catch (InterruptedIOException e) {
-            throw new IOError(e);
-        } catch (IOException e) {
-            throw new EndOfFileException(e);
+            int ch = readCharacterBuffered();
+            if (ch < 0) {
+                throw new EndOfFileException(new ClosedException());
+            }
+            sb.appendCodePoint(ch);
         }
     }
 
@@ -224,7 +217,7 @@ public class BindingReader {
             return pushBackChar.pop();
         }
         try {
-            int c = NonBlockingReader.READ_EXPIRED;
+            int c = bufferedInput.isEmpty() ? NonBlockingReader.READ_EXPIRED : readBufferedInput();
             int s = 0;
             while (c == NonBlockingReader.READ_EXPIRED) {
                 c = reader.read(100L);
@@ -232,6 +225,10 @@ public class BindingReader {
                     s = c;
                     c = NonBlockingReader.READ_EXPIRED;
                 }
+            }
+            if (c >= 0 && isInterrupt(c)) {
+                opBuffer.setLength(0);
+                throw new InterruptedIOException();
             }
             return s != 0 ? Character.toCodePoint((char) s, (char) c) : c;
         } catch (ClosedException e) {
@@ -241,6 +238,28 @@ public class BindingReader {
         } catch (IOException e) {
             throw new EndOfFileException(e);
         }
+    }
+
+    private int readBufferedInput() throws IOException {
+        int ch = bufferedInput.peek();
+        // Only the final code unit may need input from the next chunk. Do not
+        // read ahead while a paste terminator or interrupt is still queued.
+        if (bufferedInput.size() == 1 && ch >= Character.MIN_HIGH_SURROGATE && ch <= Character.MAX_HIGH_SURROGATE) {
+            int next;
+            try {
+                next = reader.read();
+            } catch (ClosedException e) {
+                return bufferedInput.pop();
+            }
+            if (next >= 0 && Character.isLowSurrogate((char) next)) {
+                bufferedInput.pop();
+                return Character.toCodePoint((char) ch, (char) next);
+            }
+            if (next >= 0) {
+                bufferedInput.addLast(next);
+            }
+        }
+        return bufferedInput.pop();
     }
 
     /**
@@ -256,38 +275,19 @@ public class BindingReader {
      */
     public int readCharacterBuffered() {
         try {
-            if (pushBackChar.isEmpty()) {
+            if (pushBackChar.isEmpty() && bufferedInput.isEmpty()) {
                 char[] buf = new char[32];
                 int l = reader.readBuffered(buf);
                 if (l <= 0) {
                     return -1;
                 }
-                int s = 0;
                 for (int i = 0; i < l; ) {
-                    int c = buf[i++];
-                    if (Character.isHighSurrogate((char) c)) {
-                        s = c;
-                        if (i < l) {
-                            c = buf[i++];
-                            pushBackChar.addLast(Character.toCodePoint((char) s, (char) c));
-                        } else {
-                            break;
-                        }
-                    } else {
-                        s = 0;
-                        pushBackChar.addLast(c);
-                    }
-                }
-                if (s != 0) {
-                    int c = reader.read();
-                    if (c >= 0) {
-                        pushBackChar.addLast(Character.toCodePoint((char) s, (char) c));
-                    } else {
-                        return -1;
-                    }
+                    int ch = Character.codePointAt(buf, i, l);
+                    bufferedInput.addLast(ch);
+                    i += Character.charCount(ch);
                 }
             }
-            return pushBackChar.pop();
+            return readCharacter();
         } catch (ClosedException e) {
             throw new EndOfFileException(e);
         } catch (InterruptedIOException e) {
@@ -312,6 +312,9 @@ public class BindingReader {
     public int peekCharacter(long timeout) {
         if (!pushBackChar.isEmpty()) {
             return pushBackChar.peek();
+        }
+        if (!bufferedInput.isEmpty()) {
+            return bufferedInput.peek();
         }
         try {
             return reader.peek(timeout);
