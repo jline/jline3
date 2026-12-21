@@ -2400,18 +2400,23 @@ public class LineReaderImpl implements LineReader, Flushable {
         return true;
     }
 
+    /**
+     * Outdents the closing bracket just before the cursor, provided that only
+     * whitespace precedes it on its line. Spaces following other text were
+     * typed by the user and are kept.
+     */
     private void removeIndentation() {
         int indent = getInt(INDENTATION, DEFAULT_INDENTATION);
         if (indent > 0) {
-            buf.move(-1);
-            for (int i = 0; i < indent; i++) {
-                buf.move(-1);
-                if (buf.currChar() == ' ') {
-                    buf.delete();
-                } else {
-                    buf.move(1);
-                    break;
+            int bracket = buf.cursor() - 1;
+            for (int i = bracket - 1; i >= 0 && buf.atChar(i) != '\n'; i--) {
+                if (!Character.isWhitespace(buf.atChar(i))) {
+                    return;
                 }
+            }
+            buf.cursor(bracket);
+            for (int i = 0; i < indent && buf.prevChar() == ' '; i++) {
+                buf.backspace();
             }
             buf.move(1);
         }
