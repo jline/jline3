@@ -367,6 +367,20 @@ class PosixCommandsTest {
     }
 
     @Test
+    void testTailZeroBytes() throws Exception {
+        Path file = tempDir.resolve("test.txt");
+        StringBuilder content = new StringBuilder();
+        for (int i = 1; i <= 20; i++) {
+            content.append(i).append("\n");
+        }
+        Files.write(file, content.toString().getBytes());
+
+        PosixCommands.tail(context, new String[] {"tail", "-c", "0", "test.txt"});
+
+        assertEquals("", out.toString());
+    }
+
+    @Test
     void testWcCommand() throws Exception {
         Path file = tempDir.resolve("test.txt");
         Files.write(file, "Line 1\nLine 2\nLine 3\n".getBytes());
