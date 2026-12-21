@@ -1255,8 +1255,10 @@ public class PosixCommands {
                         int nb;
                         while ((nb = reader.read(buf)) > 0) {
                             buffer.append(buf, 0, nb);
-                            if (bytes > 0 && buffer.length() > bytes) {
-                                buffer.delete(0, buffer.length() - bytes);
+                            if (bytes >= 0) {
+                                if (buffer.length() > bytes) {
+                                    buffer.delete(0, buffer.length() - bytes);
+                                }
                             } else {
                                 int l = 0;
                                 int i = -1;
