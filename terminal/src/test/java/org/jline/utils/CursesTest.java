@@ -74,4 +74,10 @@ class CursesTest {
         assertEquals("\017", Curses.tputs("%?%p1%t\\016%e\\017%;", 0));
         assertEquals("b", Curses.tputs("%?%p1%ta\\n%eb%;", 0));
     }
+
+    @Test
+    void testConditionalSkipsIncrementOfBranchNotChosen() {
+        assertEquals("5", Curses.tputs("%?%p1%t%e%i%;%p1%d", 5));
+        assertEquals("1", Curses.tputs("%?%p1%t%e%i%;%p1%d", 0));
+    }
 }

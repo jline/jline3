@@ -380,11 +380,13 @@ public final class Curses {
                             exec = true;
                             break;
                         case 'i':
-                            if (params.length >= 1) {
-                                params[0] = toInteger(params[0]) + 1;
-                            }
-                            if (params.length >= 2) {
-                                params[1] = toInteger(params[1]) + 1;
+                            if (exec) {
+                                if (params.length >= 1) {
+                                    params[0] = toInteger(params[0]) + 1;
+                                }
+                                if (params.length >= 2) {
+                                    params[1] = toInteger(params[1]) + 1;
+                                }
                             }
                             break;
                         case 'd':
