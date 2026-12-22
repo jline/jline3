@@ -94,6 +94,8 @@ public final class Curses {
         int length = str.length();
         int ifte = IFTE_NONE;
         boolean exec = true;
+        // whether a branch of the current conditional has already been chosen
+        boolean branchTaken = false;
         ArrayDeque<Object> stack = new ArrayDeque<>();
         while (index < length) {
             char ch = str.charAt(index++);
@@ -109,55 +111,13 @@ public final class Curses {
                             }
                             val = val * 8 + (ch - '0');
                         }
-                        out.append((char) val);
+                        if (exec) {
+                            out.append((char) val);
+                        }
                     } else {
-                        switch (ch) {
-                            case 'e':
-                            case 'E':
-                                if (exec) {
-                                    out.append((char) 27); // escape
-                                }
-                                break;
-                            case 'n':
-                                out.append('\n');
-                                break;
-                            //                        case 'l':
-                            //                            rawPrint('\l');
-                            //                            break;
-                            case 'r':
-                                if (exec) {
-                                    out.append('\r');
-                                }
-                                break;
-                            case 't':
-                                if (exec) {
-                                    out.append('\t');
-                                }
-                                break;
-                            case 'b':
-                                if (exec) {
-                                    out.append('\b');
-                                }
-                                break;
-                            case 'f':
-                                if (exec) {
-                                    out.append('\f');
-                                }
-                                break;
-                            case 's':
-                                if (exec) {
-                                    out.append(' ');
-                                }
-                                break;
-                            case ':':
-                            case '^':
-                            case '\\':
-                                if (exec) {
-                                    out.append(ch);
-                                }
-                                break;
-                            default:
-                                throw new IllegalArgumentException();
+                        char escaped = unescape(ch);
+                        if (exec) {
+                            out.append(escaped);
                         }
                     }
                     break;
@@ -343,6 +303,7 @@ public final class Curses {
                             } else {
                                 ifte = IFTE_IF;
                             }
+                            branchTaken = false;
                             break;
                         case 't':
                             if (ifte != IFTE_IF && ifte != IFTE_ELSE) {
@@ -350,7 +311,11 @@ public final class Curses {
                             } else {
                                 ifte = IFTE_THEN;
                             }
-                            exec = toInteger(stack.pop()) != 0;
+                            // the condition of an else-if is not evaluated once a branch has been chosen
+                            if (exec) {
+                                exec = toInteger(stack.pop()) != 0;
+                                branchTaken = exec;
+                            }
                             break;
                         case 'e':
                             if (ifte != IFTE_THEN) {
@@ -358,7 +323,7 @@ public final class Curses {
                             } else {
                                 ifte = IFTE_ELSE;
                             }
-                            exec = !exec;
+                            exec = !branchTaken;
                             break;
                         case ';':
                             if (ifte == IFTE_NONE || ifte == IFTE_IF) {
@@ -369,15 +334,19 @@ public final class Curses {
                             exec = true;
                             break;
                         case 'i':
-                            if (params.length >= 1) {
-                                params[0] = toInteger(params[0]) + 1;
-                            }
-                            if (params.length >= 2) {
-                                params[1] = toInteger(params[1]) + 1;
+                            if (exec) {
+                                if (params.length >= 1) {
+                                    params[0] = toInteger(params[0]) + 1;
+                                }
+                                if (params.length >= 2) {
+                                    params[1] = toInteger(params[1]) + 1;
+                                }
                             }
                             break;
                         case 'd':
-                            out.append(Integer.toString(toInteger(stack.pop())));
+                            if (exec) {
+                                out.append(Integer.toString(toInteger(stack.pop())));
+                            }
                             break;
                         default:
                             if (ch == ':') {
@@ -497,6 +466,38 @@ public final class Curses {
                     }
                     break;
             }
+        }
+    }
+
+    /**
+     * Returns the character that a backslash escape stands for.
+     */
+    private static char unescape(char ch) {
+        switch (ch) {
+            case 'e':
+            case 'E':
+                return 27; // escape
+            case 'n':
+                return '\n';
+            //                        case 'l':
+            //                            rawPrint('\l');
+            //                            break;
+            case 'r':
+                return '\r';
+            case 't':
+                return '\t';
+            case 'b':
+                return '\b';
+            case 'f':
+                return '\f';
+            case 's':
+                return ' ';
+            case ':':
+            case '^':
+            case '\\':
+                return ch;
+            default:
+                throw new IllegalArgumentException();
         }
     }
 
