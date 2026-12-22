@@ -111,7 +111,9 @@ public final class Curses {
                             }
                             val = val * 8 + (ch - '0');
                         }
-                        out.append((char) val);
+                        if (exec) {
+                            out.append((char) val);
+                        }
                     } else {
                         switch (ch) {
                             case 'e':
@@ -121,7 +123,9 @@ public final class Curses {
                                 }
                                 break;
                             case 'n':
-                                out.append('\n');
+                                if (exec) {
+                                    out.append('\n');
+                                }
                                 break;
                             //                        case 'l':
                             //                            rawPrint('\l');

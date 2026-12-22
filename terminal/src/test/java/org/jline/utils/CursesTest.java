@@ -66,4 +66,12 @@ class CursesTest {
         assertEquals("-", Curses.tputs("%?%p1%t%p2%d%e-%;", 0, 7));
         assertEquals("7", Curses.tputs("%?%p1%t%p2%d%e-%;", 1, 7));
     }
+
+    @Test
+    void testConditionalSkipsEscapesOfBranchNotChosen() {
+        // sgr of screen ends with %?%p9%t\\016%e\\017%;
+        assertEquals("\016", Curses.tputs("%?%p1%t\\016%e\\017%;", 1));
+        assertEquals("\017", Curses.tputs("%?%p1%t\\016%e\\017%;", 0));
+        assertEquals("b", Curses.tputs("%?%p1%ta\\n%eb%;", 0));
+    }
 }
