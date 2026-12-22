@@ -94,6 +94,8 @@ public final class Curses {
         int length = str.length();
         int ifte = IFTE_NONE;
         boolean exec = true;
+        // whether a branch of the current conditional has already been chosen
+        boolean branchTaken = false;
         ArrayDeque<Object> stack = new ArrayDeque<>();
         while (index < length) {
             char ch = str.charAt(index++);
@@ -343,6 +345,7 @@ public final class Curses {
                             } else {
                                 ifte = IFTE_IF;
                             }
+                            branchTaken = false;
                             break;
                         case 't':
                             if (ifte != IFTE_IF && ifte != IFTE_ELSE) {
@@ -350,7 +353,11 @@ public final class Curses {
                             } else {
                                 ifte = IFTE_THEN;
                             }
-                            exec = toInteger(stack.pop()) != 0;
+                            // the condition of an else-if is not evaluated once a branch has been chosen
+                            if (exec) {
+                                exec = toInteger(stack.pop()) != 0;
+                                branchTaken = exec;
+                            }
                             break;
                         case 'e':
                             if (ifte != IFTE_THEN) {
@@ -358,7 +365,7 @@ public final class Curses {
                             } else {
                                 ifte = IFTE_ELSE;
                             }
-                            exec = !exec;
+                            exec = !branchTaken;
                             break;
                         case ';':
                             if (ifte == IFTE_NONE || ifte == IFTE_IF) {
@@ -377,7 +384,9 @@ public final class Curses {
                             }
                             break;
                         case 'd':
-                            out.append(Integer.toString(toInteger(stack.pop())));
+                            if (exec) {
+                                out.append(Integer.toString(toInteger(stack.pop())));
+                            }
                             break;
                         default:
                             if (ch == ':') {
