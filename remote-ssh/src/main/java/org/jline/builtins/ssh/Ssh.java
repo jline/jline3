@@ -491,7 +491,12 @@ public class Ssh {
                 .withDelegate((channel, command) -> new ShellCommand(execute, command))
                 .build());
         server.setSubsystemFactories(Collections.singletonList(new SftpSubsystemFactory.Builder().build()));
-        server.setKeyPairProvider(new SimpleGeneratorHostKeyProvider());
+        // The host key is the server's identity, so it belongs to the embedding application.
+        // Only generate one when nothing was configured: a generated key is kept in memory
+        // only, which means a different identity after every restart.
+        if (server.getKeyPairProvider() == null) {
+            server.setKeyPairProvider(new SimpleGeneratorHostKeyProvider());
+        }
         server.start();
     }
 
