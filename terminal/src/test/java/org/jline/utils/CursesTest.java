@@ -42,6 +42,11 @@ class CursesTest {
     }
 
     @Test
+    void testBackslashEscapes() {
+        assertEquals("\033\033\n\r\t\b\f :^\\", Curses.tputs("\\e\\E\\n\\r\\t\\b\\f\\s\\:\\^\\\\"));
+    }
+
+    @Test
     void testConditionalWithElseIf() {
         // setaf of xterm-256color: %? c1 %t b1 %e c2 %t b2 %e b3 %;
         String setaf = "\\E[%?%p1%{8}%<%t3%p1%d%e%p1%{16}%<%t9%p1%{8}%-%d%e38;5;%p1%d%;m";

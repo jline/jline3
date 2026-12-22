@@ -115,55 +115,9 @@ public final class Curses {
                             out.append((char) val);
                         }
                     } else {
-                        switch (ch) {
-                            case 'e':
-                            case 'E':
-                                if (exec) {
-                                    out.append((char) 27); // escape
-                                }
-                                break;
-                            case 'n':
-                                if (exec) {
-                                    out.append('\n');
-                                }
-                                break;
-                            //                        case 'l':
-                            //                            rawPrint('\l');
-                            //                            break;
-                            case 'r':
-                                if (exec) {
-                                    out.append('\r');
-                                }
-                                break;
-                            case 't':
-                                if (exec) {
-                                    out.append('\t');
-                                }
-                                break;
-                            case 'b':
-                                if (exec) {
-                                    out.append('\b');
-                                }
-                                break;
-                            case 'f':
-                                if (exec) {
-                                    out.append('\f');
-                                }
-                                break;
-                            case 's':
-                                if (exec) {
-                                    out.append(' ');
-                                }
-                                break;
-                            case ':':
-                            case '^':
-                            case '\\':
-                                if (exec) {
-                                    out.append(ch);
-                                }
-                                break;
-                            default:
-                                throw new IllegalArgumentException();
+                        char escaped = unescape(ch);
+                        if (exec) {
+                            out.append(escaped);
                         }
                     }
                     break;
@@ -512,6 +466,38 @@ public final class Curses {
                     }
                     break;
             }
+        }
+    }
+
+    /**
+     * Returns the character that a backslash escape stands for.
+     */
+    private static char unescape(char ch) {
+        switch (ch) {
+            case 'e':
+            case 'E':
+                return 27; // escape
+            case 'n':
+                return '\n';
+            //                        case 'l':
+            //                            rawPrint('\l');
+            //                            break;
+            case 'r':
+                return '\r';
+            case 't':
+                return '\t';
+            case 'b':
+                return '\b';
+            case 'f':
+                return '\f';
+            case 's':
+                return ' ';
+            case ':':
+            case '^':
+            case '\\':
+                return ch;
+            default:
+                throw new IllegalArgumentException();
         }
     }
 
