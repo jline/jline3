@@ -586,6 +586,7 @@ public class Display implements Sized {
                             oldLine.columnSubSequence(terminal, 0, columns - 1).length();
                     if (oEnd > maxO) oEnd = maxO;
                 }
+                boolean cleared = false;
                 if (wrapNeeded && lineIndex == (cursorPos + 1) / columns1 && lineIndex < newLines.size()) {
                     // move from right margin to next line's left margin
                     cursorPos++;
@@ -599,19 +600,42 @@ public class Display implements Sized {
                             puts(Capability.cursor_left);
                         }
                     } else {
-                        // go to next line column one
-                        rawPrint(newLine, nStart, nStart + 1);
-                        cursorPos += newLine.columnLength(
-                                terminal,
-                                graphemeBreakIterator,
-                                graphemeCharIterator,
-                                nStart,
-                                nStart + 1); // normally 1
-                        nStart++;
-                        if (oEnd - oStart > 0) {
-                            oStart++;
-                        }
+                        // go to next line by printing its first character, which may be double-width
+                        int nNext = firstCharacterEnd(newLine, nStart, nEnd);
+                        int newWidth = newLine.columnLength(
+                                terminal, graphemeBreakIterator, graphemeCharIterator, nStart, nNext);
+                        rawPrint(newLine, nStart, nNext);
+                        cursorPos += newWidth;
+                        nStart = nNext;
                         currentPos = cursorPos;
+                        // skip the character it replaced in the old line
+                        int oNext = firstCharacterEnd(oldLine, oStart, oEnd);
+                        int oldWidth = oldLine.columnLength(
+                                terminal, graphemeBreakIterator, graphemeCharIterator, oStart, oNext);
+                        if (oldWidth == newWidth) {
+                            oStart = oNext;
+                        } else {
+                            // the rest of the old line doesn't line up with the new one, so clear it
+                            int oldLen = oldLine.columnLength(
+                                    terminal, graphemeBreakIterator, graphemeCharIterator, oStart, oEnd);
+                            if (oldLen > newWidth) {
+                                ensureDefaultAnsiStyle();
+                                if (puts(Capability.clr_eol)) {
+                                    // Some terminals, such as xterm, no longer treat a cleared row as wrapped, so
+                                    // wrap again. Not if the next row starts with a hidden sequence: going there
+                                    // writes a space over its first column
+                                    AttributedString nextLine = lineIndex + 1 < newLines.size()
+                                            ? newLines.get(lineIndex + 1)
+                                            : AttributedString.EMPTY;
+                                    if (nextLine.length() == 0 || !nextLine.isHidden(0)) oldNL = true;
+                                } else {
+                                    rawPrint(' ', oldLen - newWidth);
+                                    cursorPos += oldLen - newWidth;
+                                }
+                                cleared = true;
+                            }
+                            oStart = oEnd;
+                        }
                     }
                 }
                 int oLen = oEnd - oStart;
@@ -650,7 +674,6 @@ public class Display implements Sized {
                 boolean hasDelete = oLen > cs + ce;
                 boolean hasEqSuffix = ce > 0;
                 boolean ident = true;
-                boolean cleared = false;
                 // EQUAL prefix
                 if (cs > 0) {
                     currentPos += oldLine.columnLength(
@@ -758,11 +781,24 @@ public class Display implements Sized {
                 if (this.delayedWrapAtEol) {
                     boolean oldWrap = !oldNL && lineIndex < oldLines.size();
                     if (newWrap != oldWrap && !(oldWrap && cleared)) {
-                        moveVisualCursorTo(lineIndex * columns1 - 1, newLines);
-                        if (newWrap) wrapNeeded = true;
-                        else {
+                        int rightMargin = lineIndex * columns1 - 1;
+                        if (newWrap) {
+                            moveVisualCursorTo(rightMargin, newLines);
+                            wrapNeeded = true;
+                        } else {
+                            // At the right margin, clr_eol erases the last column on some terminals (e.g. xterm).
+                            // That would erase a double-width character that ends there, so clear before it
+                            // and write it again.
+                            int lastWidth =
+                                    lastCharacter(newLines, lineIndex - 1).columnLength(terminal);
+                            if (lastWidth > 1) {
+                                moveVisualCursorTo(rightMargin - lastWidth);
+                            } else {
+                                moveVisualCursorTo(rightMargin, newLines);
+                            }
                             ensureDefaultAnsiStyle();
                             puts(Capability.clr_eol);
+                            moveVisualCursorTo(rightMargin, newLines);
                         }
                     }
                 } else if (atRight) {
@@ -999,19 +1035,50 @@ public class Display implements Sized {
     protected void moveVisualCursorTo(int targetPos, List<AttributedString> newLines) {
         if (cursorPos != targetPos) {
             boolean atRight = (targetPos % columns1) == columns;
-            moveVisualCursorTo(targetPos - (atRight ? 1 : 0));
             if (atRight) {
                 // There is no portable way to move to the right margin
                 // except by writing a character in the right-most column.
-                int row = targetPos / columns1;
-                AttributedString lastChar = row >= newLines.size()
-                        ? AttributedString.EMPTY
-                        : newLines.get(row).columnSubSequence(terminal, columns - 1, columns);
+                AttributedString lastChar = lastCharacter(newLines, targetPos / columns1);
+                // A double-width character that ends in the right-most column starts one column before it.
+                moveVisualCursorTo(targetPos - Math.max(1, lastChar.columnLength(terminal)));
                 if (lastChar.length() == 0) rawPrint((int) ' ');
                 else rawPrint(lastChar);
-                cursorPos++;
+                cursorPos = targetPos;
+            } else {
+                moveVisualCursorTo(targetPos);
             }
         }
+    }
+
+    /*
+     * Return the character that ends in the right-most column of the given row,
+     * or an empty string if that column is blank.
+     */
+    private AttributedString lastCharacter(List<AttributedString> lines, int row) {
+        return row >= lines.size()
+                ? AttributedString.EMPTY
+                : lines.get(row).columnSubSequence(terminal, columns - 1, columns);
+    }
+
+    /*
+     * Return the end index of the first character in the given range: a whole code point, or a whole
+     * cluster in grapheme cluster mode, with the zero-width characters that combine with it.
+     */
+    private int firstCharacterEnd(AttributedString line, int start, int end) {
+        BreakIterator bi = terminal.getGraphemeClusterMode() ? graphemeBreakIterator : null;
+        WCWidth.resetGraphemeBreakIterator(bi, line, graphemeCharIterator);
+        int pos = start;
+        int width = 0;
+        while (pos < end && !line.isHidden(pos)) {
+            int charCount = WCWidth.charCountForDisplay(line, pos, terminal, bi);
+            int w = WCWidth.wcwidthForDisplay(line, pos, terminal, charCount);
+            if (width > 0 && w != 0) {
+                break;
+            }
+            width += w;
+            pos += charCount;
+        }
+        return Math.min(pos, end);
     }
 
     /**
