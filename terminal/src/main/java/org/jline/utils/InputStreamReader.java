@@ -77,7 +77,7 @@ public class InputStreamReader extends Reader {
 
     ByteBuffer bytes = ByteBuffer.allocate(BUFFER_SIZE);
 
-    char pending = (char) -1;
+    int pending = -1;
 
     /**
      * Constructs a new {@code InputStreamReader} on the {@link InputStream}
@@ -216,9 +216,9 @@ public class InputStreamReader extends Reader {
                 throw new ClosedException("InputStreamReader is closed.");
             }
 
-            if (pending != (char) -1) {
-                char c = pending;
-                pending = (char) -1;
+            if (pending != -1) {
+                int c = pending;
+                pending = -1;
                 return c;
             }
             char buf[] = new char[2];
@@ -270,9 +270,9 @@ public class InputStreamReader extends Reader {
             if (length == 0) {
                 return 0;
             }
-            if (pending != (char) -1) {
-                buf[offset] = pending;
-                pending = (char) -1;
+            if (pending != -1) {
+                buf[offset] = (char) pending;
+                pending = -1;
                 return 1;
             }
             if (length == 1) {
@@ -375,7 +375,7 @@ public class InputStreamReader extends Reader {
                 throw new IOException("InputStreamReader is closed.");
             }
             try {
-                return pending != (char) -1 || bytes.hasRemaining() || in.available() > 0;
+                return pending != -1 || bytes.hasRemaining() || in.available() > 0;
             } catch (IOException e) {
                 return false;
             }

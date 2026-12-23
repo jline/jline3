@@ -10,10 +10,13 @@ package org.jline.utils;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class InputStreamReaderTest {
@@ -87,5 +90,39 @@ class InputStreamReaderTest {
             assertEquals("\uD83D\uDE00", new String(buf, 0, 2));
             assertEquals(-1, reader.read(buf, 0, buf.length));
         }
+    }
+
+    @Test
+    void keepsPendingNoncharacter() throws IOException {
+        // Both malformed bytes are replaced in one decoding step, so the second U+FFFF is kept for the next read.
+        byte[] input = {(byte) 0xE0, (byte) 0x80, 'A'};
+
+        StringBuilder singleReads = new StringBuilder();
+        try (InputStreamReader reader = new InputStreamReader(new ByteArrayInputStream(input), noncharacterDecoder())) {
+            int c;
+            while ((c = reader.read()) != -1) {
+                singleReads.append((char) c);
+            }
+        }
+
+        StringBuilder arrayReads = new StringBuilder();
+        try (InputStreamReader reader = new InputStreamReader(new ByteArrayInputStream(input), noncharacterDecoder())) {
+            char[] buf = new char[1];
+            while (reader.read(buf, 0, 1) != -1) {
+                arrayReads.append(buf[0]);
+            }
+        }
+
+        assertAll(
+                () -> assertEquals("\uFFFF\uFFFFA", singleReads.toString(), "read()"),
+                () -> assertEquals("\uFFFF\uFFFFA", arrayReads.toString(), "read(buf, 0, 1)"));
+    }
+
+    private CharsetDecoder noncharacterDecoder() {
+        return StandardCharsets.UTF_8
+                .newDecoder()
+                .onMalformedInput(CodingErrorAction.REPLACE)
+                .onUnmappableCharacter(CodingErrorAction.REPLACE)
+                .replaceWith("\uFFFF");
     }
 }
