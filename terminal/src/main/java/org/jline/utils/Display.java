@@ -620,7 +620,10 @@ public class Display implements Sized {
                                     terminal, graphemeBreakIterator, graphemeCharIterator, oStart, oEnd);
                             if (oldLen > newWidth) {
                                 ensureDefaultAnsiStyle();
-                                if (!puts(Capability.clr_eol)) {
+                                if (puts(Capability.clr_eol)) {
+                                    // some terminals (e.g. xterm) no longer treat a cleared row as wrapped
+                                    oldNL = true;
+                                } else {
                                     rawPrint(' ', oldLen - newWidth);
                                     cursorPos += oldLen - newWidth;
                                 }

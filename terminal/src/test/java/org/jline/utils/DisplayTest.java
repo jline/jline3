@@ -1095,6 +1095,44 @@ class DisplayTest {
     }
 
     /**
+     * Terminals like xterm forget that a row wraps when it is cleared. If the row still wraps, the terminal has to wrap
+     * again, otherwise text selected across the two rows is copied with a line break in it.
+     */
+    @Test
+    void rowClearedAtWrapWrapsAgain() throws IOException {
+        // in "好cde" the last column stays blank, because the next character doesn't fit there
+        String[][] changes = {{"好cdef", "x", "cdefx"}, {"好cde", "世x", "cde 世"}};
+        for (String[] change : changes) {
+            Size size = Size.of(6, 4);
+            try (VirtualTerminal terminal = newTerminal(size, true)) {
+                Display display = new Display(terminal, false);
+                display.resize(size);
+                display.update(
+                        List.of(
+                                new AttributedString("abcde\n"),
+                                new AttributedString("a世界b"),
+                                new AttributedString("x")),
+                        size.cursorPos(0, 5));
+                terminal.flush();
+                terminal.startCapture();
+                display.update(
+                        List.of(
+                                new AttributedString("abcdef"),
+                                new AttributedString(change[0]),
+                                new AttributedString(change[1])),
+                        size.cursorPos(1, 0));
+                terminal.flush();
+                String output = new String(terminal.stopCapture(), StandardCharsets.UTF_8);
+                assertEquals("abcdef", rowText(terminal, 0));
+                assertEquals(change[0], rowText(terminal, 1));
+                assertEquals(change[1], rowText(terminal, 2));
+                // a terminal wraps when it gets a character after the one in the last column
+                assertTrue(output.contains(change[2]), "no wrap after the row: " + output.replace("\033", "\\e"));
+            }
+        }
+    }
+
+    /**
      * A character that wraps must be written together with the code points that the terminal combines with it.
      */
     @Test
