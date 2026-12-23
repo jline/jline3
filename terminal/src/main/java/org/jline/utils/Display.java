@@ -621,8 +621,13 @@ public class Display implements Sized {
                             if (oldLen > newWidth) {
                                 ensureDefaultAnsiStyle();
                                 if (puts(Capability.clr_eol)) {
-                                    // some terminals (e.g. xterm) no longer treat a cleared row as wrapped
-                                    oldNL = true;
+                                    // Some terminals, such as xterm, no longer treat a cleared row as wrapped, so
+                                    // wrap again. Not if the next row starts with a hidden sequence: going there
+                                    // writes a space over its first column
+                                    AttributedString nextLine = lineIndex + 1 < newLines.size()
+                                            ? newLines.get(lineIndex + 1)
+                                            : AttributedString.EMPTY;
+                                    if (nextLine.length() == 0 || !nextLine.isHidden(0)) oldNL = true;
                                 } else {
                                     rawPrint(' ', oldLen - newWidth);
                                     cursorPos += oldLen - newWidth;

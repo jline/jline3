@@ -1133,6 +1133,32 @@ class DisplayTest {
     }
 
     /**
+     * A row that starts with a hidden sequence must stay as it is when the row before it is cleared at a wrap.
+     */
+    @Test
+    void rowClearedAtWrapKeepsNextRowWithHiddenSequence() throws IOException {
+        AttributedString next = new AttributedStringBuilder()
+                .style(AttributedStyle.HIDDEN)
+                .append("\033[0m")
+                .style(AttributedStyle.DEFAULT)
+                .append("x")
+                .toAttributedString();
+        Size size = Size.of(6, 4);
+        try (VirtualTerminal terminal = newTerminal(size, true)) {
+            Display display = new Display(terminal, false);
+            display.resize(size);
+            display.update(
+                    List.of(new AttributedString("abcde\n"), new AttributedString("a世界b"), next), size.cursorPos(0, 5));
+            display.update(
+                    List.of(new AttributedString("abcdef"), new AttributedString("好cdef"), next), size.cursorPos(1, 0));
+            terminal.flush();
+            assertEquals("abcdef", rowText(terminal, 0));
+            assertEquals("好cdef", rowText(terminal, 1));
+            assertEquals("x", rowText(terminal, 2));
+        }
+    }
+
+    /**
      * A character that wraps must be written together with the code points that the terminal combines with it.
      */
     @Test
