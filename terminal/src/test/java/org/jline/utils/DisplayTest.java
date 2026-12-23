@@ -962,6 +962,202 @@ class DisplayTest {
         }
     }
 
+    /**
+     * A double-width character that ends in the last column starts one column before it. When the text grows onto
+     * the next row and shrinks again, that character must be written back to where it was.
+     */
+    @Test
+    void wideCharacterInLastColumnStaysInPlace() throws IOException {
+        // in "世界a" the last column stays blank, because the next character doesn't fit there
+        for (String row : new String[] {"世界你", "abcd你", "世界a"}) {
+            for (boolean fullScreen : new boolean[] {false, true}) {
+                String message = row + ", full screen: " + fullScreen;
+                Size size = Size.of(6, 4);
+                try (VirtualTerminal terminal = newTerminal(size, true)) {
+                    Display display = new Display(terminal, fullScreen);
+                    display.resize(size);
+                    int end = new AttributedString(row).columnLength(terminal);
+                    display.update(List.of(new AttributedString(row)), size.cursorPos(0, end));
+                    terminal.flush();
+                    assertEquals(row, rowText(terminal, 0), message);
+
+                    display.update(List.of(new AttributedString(row), new AttributedString("好")), size.cursorPos(1, 2));
+                    terminal.flush();
+                    assertEquals(row, rowText(terminal, 0), message);
+                    assertEquals("好", rowText(terminal, 1), message);
+
+                    display.update(List.of(new AttributedString(row)), size.cursorPos(0, end));
+                    terminal.flush();
+                    assertEquals(row, rowText(terminal, 0), message);
+                    assertEquals("", rowText(terminal, 1), message);
+                }
+            }
+        }
+    }
+
+    @Test
+    void wideCharacterFillsWholeRow() throws IOException {
+        Size size = Size.of(2, 4);
+        try (VirtualTerminal terminal = newTerminal(size, true)) {
+            Display display = new Display(terminal, false);
+            display.resize(size);
+            List<AttributedString> rows = new ArrayList<>();
+            for (String ch : new String[] {"世", "界", "你"}) {
+                rows.add(new AttributedString(ch));
+                display.update(rows, size.cursorPos(rows.size() - 1, 2));
+            }
+            terminal.flush();
+            assertEquals("世", rowText(terminal, 0));
+            assertEquals("界", rowText(terminal, 1));
+            assertEquals("你", rowText(terminal, 2));
+        }
+    }
+
+    /**
+     * The first character of a row that the text wraps onto may be a surrogate pair.
+     */
+    @Test
+    void supplementaryCharacterWrapsToNextRow() throws IOException {
+        Size size = Size.of(6, 4);
+        try (VirtualTerminal terminal = newTerminal(size, true)) {
+            Display display = new Display(terminal, false);
+            display.resize(size);
+            display.update(List.of(new AttributedString("abcdef")), size.cursorPos(0, 6));
+            display.update(
+                    List.of(new AttributedString("abcdef"), new AttributedString("\uD83D\uDE00")),
+                    size.cursorPos(1, 2));
+            terminal.flush();
+            assertEquals("abcdef", rowText(terminal, 0));
+            assertEquals("\uD83D\uDE00", rowText(terminal, 1));
+        }
+    }
+
+    /**
+     * When a row starts to wrap, the first character of the next row may be wider or narrower than the one it replaces.
+     */
+    @Test
+    void wrappedCharacterReplacesOneOfAnotherWidth() throws IOException {
+        String[][] changes = {
+            {"abcd", "好cd"}, {"好cd", "acd"}, {"好cd", "a"}, {"a", "好"}, {"好cd", "世cd"}, {"abcd", "xbcd"}
+        };
+        for (boolean canClear : new boolean[] {true, false}) {
+            for (String[] change : changes) {
+                String message = change[0] + " -> " + change[1] + ", clr_eol: " + canClear;
+                Size size = Size.of(6, 4);
+                try (VirtualTerminal terminal = newTerminal(size, canClear)) {
+                    Display display = new Display(terminal, false);
+                    display.resize(size);
+                    display.update(
+                            List.of(new AttributedString("abcde\n"), new AttributedString(change[0])),
+                            size.cursorPos(0, 5));
+                    display.update(
+                            List.of(new AttributedString("abcdef"), new AttributedString(change[1])),
+                            size.cursorPos(1, 0));
+                    terminal.flush();
+                    assertEquals("abcdef", rowText(terminal, 0), message);
+                    assertEquals(change[1], rowText(terminal, 1), message);
+                }
+            }
+        }
+    }
+
+    /**
+     * A row that was cleared because its first character changed width doesn't need the clear at the right margin when
+     * it stops wrapping. That clear erases the last column, and reaching the margin of a short row writes a blank there.
+     */
+    @Test
+    void rowClearedAtWrapIsNotClearedAtRightMargin() throws IOException {
+        Size size = Size.of(6, 4);
+        AttributedString fullRow = new AttributedString("好cdef");
+        AttributedString shortRow =
+                new AttributedString("好你", AttributedStyle.DEFAULT.background(AttributedStyle.BLUE));
+        for (AttributedString row : List.of(fullRow, shortRow)) {
+            try (VirtualTerminal terminal = newTerminal(size, true)) {
+                Display display = new Display(terminal, false);
+                display.resize(size);
+                display.update(
+                        List.of(
+                                new AttributedString("abcde\n"),
+                                new AttributedString("a世界b"),
+                                new AttributedString("x")),
+                        size.cursorPos(0, 5));
+                terminal.flush();
+                terminal.startCapture();
+                display.update(List.of(new AttributedString("abcdef"), row), size.cursorPos(1, 0));
+                terminal.flush();
+                String output = new String(terminal.stopCapture(), StandardCharsets.UTF_8);
+                assertEquals("abcdef", rowText(terminal, 0));
+                assertEquals(row.toString(), rowText(terminal, 1));
+                assertEquals("", rowText(terminal, 2));
+                assertFalse(output.contains(" "), "blank in the last column: " + output.replace("\033", "\\e"));
+            }
+        }
+    }
+
+    /**
+     * A character that wraps must be written together with the code points that the terminal combines with it.
+     */
+    @Test
+    void combinedCharacterWrapsInOnePiece() throws IOException {
+        String family = "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67";
+        assertTrue(wrapOutput(family, true).contains(family), "cluster in grapheme cluster mode");
+        assertTrue(wrapOutput("e\u0301x", false).contains("e\u0301"), "combining mark");
+        assertTrue(wrapOutput("e\u0301x", true).contains("e\u0301"), "combining mark in grapheme cluster mode");
+    }
+
+    /**
+     * Returns what is sent when a row starts to wrap onto a row that doesn't change.
+     */
+    private static String wrapOutput(String nextRow, boolean graphemeClusterMode) throws IOException {
+        Size size = Size.of(6, 4);
+        try (VirtualTerminal terminal = newTerminal(size, true)) {
+            terminal.setGraphemeClusterMode(graphemeClusterMode, true);
+            Display display = new Display(terminal, false);
+            display.resize(size);
+            display.update(
+                    List.of(new AttributedString("abcde\n"), new AttributedString(nextRow)), size.cursorPos(0, 5));
+            terminal.flush();
+            terminal.startCapture();
+            display.update(
+                    List.of(new AttributedString("abcdef"), new AttributedString(nextRow)), size.cursorPos(1, 0));
+            terminal.flush();
+            return new String(terminal.stopCapture(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private static VirtualTerminal newTerminal(Size size, boolean canClear) throws IOException {
+        VirtualTerminal terminal =
+                new VirtualTerminal("test", "xterm", StandardCharsets.UTF_8, size.getColumns(), size.getRows()) {
+                    @Override
+                    public String getStringCapability(InfoCmp.Capability capability) {
+                        return capability == InfoCmp.Capability.clr_eol && !canClear
+                                ? null
+                                : super.getStringCapability(capability);
+                    }
+                };
+        terminal.enterRawMode();
+        return terminal;
+    }
+
+    /**
+     * The text of a screen row without trailing blanks. Checks that the second cell of each double-width character is
+     * still empty: when only that cell is erased, terminals drop the whole character.
+     */
+    private static String rowText(VirtualTerminal terminal, int row) {
+        int cols = terminal.getSize().getColumns();
+        long[] screen = terminal.dump();
+        StringBuilder sb = new StringBuilder();
+        for (int i = row * cols; i < (row + 1) * cols; i++) {
+            int ch = (int) (screen[i] & 0xffffffffL);
+            sb.appendCodePoint(ch);
+            if (WCWidth.wcwidth(ch) == 2) {
+                i++;
+                assertEquals(0, (int) (screen[i] & 0xffffffffL), "second cell of the last character in " + sb);
+            }
+        }
+        return sb.toString().stripTrailing();
+    }
+
     // ====================================================================
     // Attribute/style preservation at wrap boundary tests
     // ====================================================================
