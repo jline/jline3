@@ -270,6 +270,20 @@ public class InputStreamReader extends Reader {
             if (length == 0) {
                 return 0;
             }
+            if (pending != (char) -1) {
+                buf[offset] = pending;
+                pending = (char) -1;
+                return 1;
+            }
+            if (length == 1) {
+                // read() gives the decoder room for both halves of a surrogate pair.
+                int c = read();
+                if (c == -1) {
+                    return -1;
+                }
+                buf[offset] = (char) c;
+                return 1;
+            }
 
             CharBuffer out = CharBuffer.wrap(buf, offset, length);
             CoderResult result = CoderResult.UNDERFLOW;
@@ -361,7 +375,7 @@ public class InputStreamReader extends Reader {
                 throw new IOException("InputStreamReader is closed.");
             }
             try {
-                return bytes.hasRemaining() || in.available() > 0;
+                return pending != (char) -1 || bytes.hasRemaining() || in.available() > 0;
             } catch (IOException e) {
                 return false;
             }
