@@ -33,6 +33,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Objects;
@@ -307,7 +308,7 @@ public class Options {
         unmodifiableOptSet = Collections.unmodifiableMap(myOptSet);
         unmodifiableOptArg = Collections.unmodifiableMap(myOptArg);
 
-        defOpts = env != null ? env.apply(usageName.toUpperCase() + "_OPTS") : null;
+        defOpts = env != null ? env.apply(usageName.toUpperCase(Locale.ROOT) + "_OPTS") : null;
         defArgs = (defOpts != null) ? defOpts.split("\\s+") : new String[0];
     }
 
