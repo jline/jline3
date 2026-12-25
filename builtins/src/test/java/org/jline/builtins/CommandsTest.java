@@ -14,6 +14,8 @@ import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
@@ -170,5 +172,33 @@ class CommandsTest {
 
         assertEquals("mysql -u root -psecret\n", content.get());
         assertEquals(EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE), seen.get());
+    }
+
+    @Test
+    void historySubstitutionTreatsOldAndNewAsLiteralText() throws Exception {
+        Terminal terminal = new DumbTerminal(
+                "dumb",
+                "dumb",
+                new ByteArrayInputStream(new byte[0]),
+                new ByteArrayOutputStream(),
+                StandardCharsets.UTF_8);
+        List<String> buffered = new ArrayList<>();
+        LineReaderImpl reader = new LineReaderImpl(terminal) {
+            @Override
+            public void addCommandsInBuffer(Collection<String> commands) {
+                buffered.addAll(commands);
+            }
+        };
+        reader.getHistory().add("echo price=5 (a.b)");
+        reader.getHistory().add("history -s");
+
+        PrintStream out = new PrintStream(new ByteArrayOutputStream(), false);
+        Commands.history(reader, out, out, Path.of(""), new String[] {"-s", "price=$5"});
+        assertEquals(List.of("echo $5=5 (a.b)"), buffered);
+
+        buffered.clear();
+        reader.getHistory().add("history -s");
+        Commands.history(reader, out, out, Path.of(""), new String[] {"-s", "(a.b)=x"});
+        assertEquals(List.of("echo price=5 x"), buffered);
     }
 }

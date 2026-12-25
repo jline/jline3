@@ -496,7 +496,7 @@ public class Commands {
         private String replaceParam(String command) {
             String out = command;
             if (oldParam != null && newParam != null) {
-                out = command.replaceAll(oldParam, newParam);
+                out = command.replace(oldParam, newParam);
             }
             return out;
         }
