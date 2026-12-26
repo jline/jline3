@@ -552,8 +552,7 @@ public class JLineNativeLoader {
      * @see #getVersion()
      */
     public static int getMajorVersion() {
-        String[] c = getVersion().split("\\.");
-        return (c.length > 0) ? Integer.parseInt(c[0]) : 1;
+        return versionComponent(getVersion(), 0, 1);
     }
 
     /**
@@ -569,8 +568,16 @@ public class JLineNativeLoader {
      * @see #getVersion()
      */
     public static int getMinorVersion() {
-        String[] c = getVersion().split("\\.");
-        return (c.length > 1) ? Integer.parseInt(c[1]) : 0;
+        return versionComponent(getVersion(), 1, 0);
+    }
+
+    static int versionComponent(String version, int index, int fallback) {
+        String[] parts = version.split("\\.");
+        try {
+            return index < parts.length ? Integer.parseInt(parts[index]) : fallback;
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
     }
 
     /**

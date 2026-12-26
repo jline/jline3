@@ -18,10 +18,20 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JLineNativeLoaderTest {
+
+    @Test
+    void versionDefaults() {
+        assertEquals(1, JLineNativeLoader.versionComponent("unknown", 0, 1));
+        assertEquals(0, JLineNativeLoader.versionComponent("4", 1, 0));
+        assertEquals(0, JLineNativeLoader.versionComponent("4..1", 1, 0));
+        assertEquals(4, JLineNativeLoader.versionComponent("4.7.1", 0, 1));
+        assertEquals(7, JLineNativeLoader.versionComponent("4.7.1", 1, 0));
+    }
 
     @Test
     void testLoadLibrary() {
