@@ -138,4 +138,25 @@ class OptionsTest {
         assertFalse(opt.isSet("1"), "Multi-digit -123 should not be treated as option -1");
         assertEquals(List.of("ls", "-123"), opt.args());
     }
+
+    @Test
+    void testControlCharactersInHelpMessage() {
+        // Help text reaches the terminal through highlight(), highlightSyntax() and
+        // highlightComment(), so none of them may pass an escape sequence through.
+        String help = "myscript - notes\u001b]0;pwned\u0007\n" + "Usage: myscript \u001b]52;c;cHduZWQ=\u0007[OPTION]\n"
+                + "  -v --verbose             be verbose \u001b[2J\n";
+
+        AttributedString as = HelpException.highlight(help, HelpException.defaultStyle());
+        assertFalse(as.toString().contains("\u001b"), "escape left in highlighted help: " + as.toString());
+        assertFalse(as.toString().contains("\u0007"), "BEL left in highlighted help: " + as.toString());
+        assertTrue(as.toString().contains("myscript - notes"));
+        assertTrue(as.toString().contains("be verbose"));
+
+        AttributedString syntax =
+                HelpException.highlightSyntax("  myscript \u001b]0;pwned\u0007[OPTION]", HelpException.defaultStyle());
+        assertFalse(syntax.toString().contains("\u001b"), "escape left in highlighted syntax: " + syntax);
+
+        AttributedString comment = HelpException.highlightComment("be verbose \u001b[2J", HelpException.defaultStyle());
+        assertFalse(comment.toString().contains("\u001b"), "escape left in highlighted comment: " + comment);
+    }
 }

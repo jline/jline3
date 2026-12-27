@@ -526,7 +526,7 @@ public class Options {
                 AttributedStringBuilder asb = new AttributedStringBuilder(msg.length());
                 // Command
                 AttributedStringBuilder acommand = new AttributedStringBuilder()
-                        .append(msg.substring(0, tm.start(2)))
+                        .ansiAppend(msg.substring(0, tm.start(2)))
                         .styleMatches(
                                 Pattern.compile("(?:^\\s*)([a-z]+[a-zA-Z0-9-]*)\\b"),
                                 Collections.singletonList(resolver.resolve(".co")));
@@ -575,7 +575,8 @@ public class Options {
                 }
                 indent.append(c);
             }
-            AttributedStringBuilder asyntax = new AttributedStringBuilder().append(syntax.substring(indent.length()));
+            AttributedStringBuilder asyntax =
+                    new AttributedStringBuilder().ansiAppend(syntax.substring(indent.length()));
             // command
             asyntax.styleMatches(
                     Pattern.compile("(?:^)([a-z]+[a-zA-Z0-9-]*)\\b"),
@@ -594,7 +595,7 @@ public class Options {
         }
 
         private static AttributedStringBuilder _highlightComment(String comment, StyleResolver resolver) {
-            AttributedStringBuilder acomment = new AttributedStringBuilder().append(comment);
+            AttributedStringBuilder acomment = new AttributedStringBuilder().ansiAppend(comment);
             // option
             acomment.styleMatches(
                     Pattern.compile("(?:\\s|\\[)(-\\$|-\\?|[-]{1,2}[A-Za-z-]+\\b)"),
