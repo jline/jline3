@@ -943,7 +943,15 @@ public class AttributedStringBuilder extends AttributedCharSequence implements A
                     }
                     altMatched = 0;
                 }
-                if (c == '\t' && tabs.defined()) {
+                // Drop remaining C1 control characters (U+0080-U+009F) that reach
+            // the text path. The string introducers (DCS, SOS, CSI, OSC, PM
+            // and APC) are handled above and never reach this point, so this
+            // covers the lone controls such as IND, NEL, HTS, RI, SS2, SS3,
+            // SCI and ST.
+            if (c >= 0x80 && c <= 0x9f) {
+                continue;
+            }
+            if (c == '\t' && tabs.defined()) {
                     insertTab(current);
                 } else {
                     ensureCapacity(length + 1);
