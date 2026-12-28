@@ -949,9 +949,8 @@ public class AttributedStringBuilder extends AttributedCharSequence implements A
             // covers the lone controls such as IND, NEL, HTS, RI, SS2, SS3,
             // SCI and ST.
             if (c >= 0x80 && c <= 0x9f) {
-                continue;
-            }
-            if (c == '\t' && tabs.defined()) {
+                // Drop it instead of appending it as text.
+            } else if (c == '\t' && tabs.defined()) {
                     insertTab(current);
                 } else {
                     ensureCapacity(length + 1);
