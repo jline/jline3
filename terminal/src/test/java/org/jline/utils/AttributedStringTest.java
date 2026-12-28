@@ -398,6 +398,23 @@ class AttributedStringTest {
         // the string boundary and reach the terminal. The full sequence up to BEL must be dropped.
         assertEquals("end", AttributedString.stripAnsi("\033]title\033[31mred\007end"));
         assertEquals("end", AttributedString.stripAnsi("\033]title\033\u009b?25lend\007end"));
+    // Remaining lone C1 controls (IND, NEL, HTS, RI, SS2, SS3, SCI and ST) are
+        // not introducers, but a terminal still executes them, so they must not
+        // survive as text or count as visible columns either.
+        AttributedString lone =
+                AttributedString.fromAnsi("A\u0084B\u0085C\u0088D\u008dE\u008eF\u008fG\u009aH\u009cI");
+        assertEquals("ABCDEFGHI", lone.toString());
+        assertEquals("ABCDEFGHI", lone.toAnsi());
+        assertEquals(9, lone.columnLength());
+        assertEquals(
+                "ABCDEFGHI",
+                AttributedString.stripAnsi("A\u0084B\u0085C\u0088D\u008dE\u008eF\u008fG\u009aH\u009cI"));
+        for (int c = 0x80; c <= 0x9f; c++) {
+            if (c == 0x90 || c == 0x98 || c == 0x9b || c == 0x9d || c == 0x9e || c == 0x9f) {
+                continue;
+            }
+            assertEquals("AB", AttributedString.stripAnsi("A" + (char) c + "B"));
+        }
     }
 
     @Test
