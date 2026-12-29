@@ -520,13 +520,18 @@ public class Options {
         }
 
         public static AttributedString highlight(String msg, StyleResolver resolver) {
-            Matcher tm = Pattern.compile("(^|\\n)(Usage|Summary)(:)").matcher(msg);
+            // Parse the whole message once, before anything is split off it: SGR becomes styles and
+            // every other sequence is dropped, so the title match and the syntax/comment split
+            // cannot land inside a sequence and leave its payload behind as text, and the parser
+            // state (an open SGR, an unterminated OSC) carries across those boundaries.
+            AttributedString text = AttributedString.fromAnsi(msg);
+            Matcher tm = Pattern.compile("(^|\\n)(Usage|Summary)(:)").matcher(text.toString());
             if (tm.find()) {
                 boolean subcommand = tm.group(2).equals("Summary");
-                AttributedStringBuilder asb = new AttributedStringBuilder(msg.length());
+                AttributedStringBuilder asb = new AttributedStringBuilder(text.length());
                 // Command
                 AttributedStringBuilder acommand = new AttributedStringBuilder()
-                        .ansiAppend(msg.substring(0, tm.start(2)))
+                        .append(text.subSequence(0, tm.start(2)))
                         .styleMatches(
                                 Pattern.compile("(?:^\\s*)([a-z]+[a-zA-Z0-9-]*)\\b"),
                                 Collections.singletonList(resolver.resolve(".co")));
@@ -534,23 +539,26 @@ public class Options {
                 // Title
                 asb.styled(resolver.resolve(".ti"), tm.group(2)).append(":");
                 // Syntax
-                for (String line : msg.substring(tm.end(3)).split("\n")) {
+                AttributedString body = text.subSequence(tm.end(3), text.length());
+                int offset = 0;
+                for (String line : body.toString().split("\n")) {
                     int ind = line.lastIndexOf("  ");
-                    String syntax, comment;
+                    AttributedString syntax, comment;
                     if (ind > 20) {
-                        syntax = line.substring(0, ind);
-                        comment = line.substring(ind + 1);
+                        syntax = body.subSequence(offset, offset + ind);
+                        comment = body.subSequence(offset + ind + 1, offset + line.length());
                     } else {
-                        syntax = line;
-                        comment = "";
+                        syntax = body.subSequence(offset, offset + line.length());
+                        comment = AttributedString.EMPTY;
                     }
                     asb.append(_highlightSyntax(syntax, resolver, subcommand));
                     asb.append(_highlightComment(comment, resolver));
                     asb.append("\n");
+                    offset += line.length() + 1;
                 }
                 return asb.toAttributedString();
             } else {
-                return AttributedString.fromAnsi(msg);
+                return text;
             }
         }
 
@@ -568,15 +576,17 @@ public class Options {
 
         private static AttributedStringBuilder _highlightSyntax(
                 String syntax, StyleResolver resolver, boolean subcommand) {
-            StringBuilder indent = new StringBuilder();
-            for (char c : syntax.toCharArray()) {
-                if (c != ' ') {
-                    break;
-                }
-                indent.append(c);
+            return _highlightSyntax(AttributedString.fromAnsi(syntax), resolver, subcommand);
+        }
+
+        private static AttributedStringBuilder _highlightSyntax(
+                AttributedString syntax, StyleResolver resolver, boolean subcommand) {
+            int indent = 0;
+            while (indent < syntax.length() && syntax.charAt(indent) == ' ') {
+                indent++;
             }
             AttributedStringBuilder asyntax =
-                    new AttributedStringBuilder().ansiAppend(syntax.substring(indent.length()));
+                    new AttributedStringBuilder().append(syntax.subSequence(indent, syntax.length()));
             // command
             asyntax.styleMatches(
                     Pattern.compile("(?:^)([a-z]+[a-zA-Z0-9-]*)\\b"),
@@ -591,11 +601,17 @@ public class Options {
                         Pattern.compile("(?:^|\\s|\\[)(-\\$|-\\?|[-]{1,2}[A-Za-z-]+\\b)"),
                         Collections.singletonList(resolver.resolve(".op")));
             }
-            return new AttributedStringBuilder().append(indent).append(asyntax);
+            return new AttributedStringBuilder()
+                    .append(syntax.subSequence(0, indent))
+                    .append(asyntax);
         }
 
         private static AttributedStringBuilder _highlightComment(String comment, StyleResolver resolver) {
-            AttributedStringBuilder acomment = new AttributedStringBuilder().ansiAppend(comment);
+            return _highlightComment(AttributedString.fromAnsi(comment), resolver);
+        }
+
+        private static AttributedStringBuilder _highlightComment(AttributedString comment, StyleResolver resolver) {
+            AttributedStringBuilder acomment = new AttributedStringBuilder().append(comment);
             // option
             acomment.styleMatches(
                     Pattern.compile("(?:\\s|\\[)(-\\$|-\\?|[-]{1,2}[A-Za-z-]+\\b)"),

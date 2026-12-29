@@ -36,6 +36,7 @@ import org.jline.builtins.Options.HelpException;
 import org.jline.terminal.Terminal;
 import org.jline.terminal.TerminalBuilder;
 import org.jline.utils.AttributedString;
+import org.jline.utils.AttributedStyle;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -150,13 +151,40 @@ class OptionsTest {
         assertFalse(as.toString().contains("\u001b"), "escape left in highlighted help: " + as.toString());
         assertFalse(as.toString().contains("\u0007"), "BEL left in highlighted help: " + as.toString());
         assertTrue(as.toString().contains("myscript - notes"));
+        assertTrue(as.toString().contains("[OPTION]"), "argument dropped from highlighted help: " + as.toString());
         assertTrue(as.toString().contains("be verbose"));
 
         AttributedString syntax =
                 HelpException.highlightSyntax("  myscript \u001b]0;pwned\u0007[OPTION]", HelpException.defaultStyle());
         assertFalse(syntax.toString().contains("\u001b"), "escape left in highlighted syntax: " + syntax);
+        assertTrue(syntax.toString().contains("myscript"), "command dropped from highlighted syntax: " + syntax);
+        assertTrue(syntax.toString().contains("[OPTION]"), "argument dropped from highlighted syntax: " + syntax);
 
         AttributedString comment = HelpException.highlightComment("be verbose \u001b[2J", HelpException.defaultStyle());
         assertFalse(comment.toString().contains("\u001b"), "escape left in highlighted comment: " + comment);
+        assertTrue(comment.toString().contains("be verbose"), "text dropped from highlighted comment: " + comment);
+    }
+
+    @Test
+    void testEscapeSequenceStraddlingSyntaxCommentSplit() {
+        // highlight() splits each usage line at the last double space. Two spaces inside an OSC
+        // payload put that split inside the sequence, so the message has to be parsed before it is
+        // split or the tail of the payload, BEL included, is emitted as text.
+        AttributedString as = HelpException.highlight(
+                "Usage: \u001b]0;12345678901234567890  payload\u0007\n", HelpException.defaultStyle());
+        assertFalse(as.toString().contains("\u001b"), "escape left across the split: " + as.toString());
+        assertFalse(as.toString().contains("\u0007"), "BEL left across the split: " + as.toString());
+        assertFalse(as.toString().contains("payload"), "OSC payload left across the split: " + as.toString());
+
+        // The same split must not drop the style an SGR sequence opened before it: the whole run up
+        // to the reset stays red, across the syntax/comment boundary.
+        AttributedString sgr = HelpException.highlight(
+                "Usage: \u001b[31m12345678901234567890  456\u001b[0m\n", HelpException.defaultStyle());
+        int red = sgr.toString().indexOf("456");
+        assertTrue(red > 0, "text dropped across the split: " + sgr.toString());
+        assertEquals(
+                AttributedStyle.DEFAULT.foreground(AttributedStyle.RED),
+                sgr.styleAt(red),
+                "style lost across the split: " + sgr.toAnsi());
     }
 }
