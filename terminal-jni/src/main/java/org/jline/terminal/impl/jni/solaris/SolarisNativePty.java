@@ -41,17 +41,13 @@ public class SolarisNativePty extends JniNativePty {
         int[] master = new int[1];
         int[] slave = new int[1];
         byte[] buf = new byte[64];
-        CLibrary.openpty(
+        int res = CLibrary.openpty(
                 master,
                 slave,
                 buf,
                 attr != null ? toNativeTermios(attr) : null,
                 size != null ? new CLibrary.WinSize((short) size.getRows(), (short) size.getColumns()) : null);
-        int len = 0;
-        while (buf[len] != 0) {
-            len++;
-        }
-        String name = new String(buf, 0, len);
+        String name = ptyName(res, buf);
         return new SolarisNativePty(
                 provider, null, master[0], newDescriptor(master[0]), slave[0], newDescriptor(slave[0]), name);
     }

@@ -8,6 +8,10 @@
  */
 package org.jline.terminal.impl.jni;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+
 import org.jline.nativ.CLibrary;
 import org.jline.terminal.Attributes;
 import org.jline.terminal.Attributes.ControlFlag;
@@ -19,6 +23,7 @@ import org.junit.jupiter.api.condition.OS;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JniNativePtyTest {
@@ -60,5 +65,26 @@ class JniNativePtyTest {
         assertFalse(applied.getLocalFlag(LocalFlag.ECHO));
         assertTrue(applied.getControlFlag(ControlFlag.CS8));
         assertTrue(applied.getControlFlag(ControlFlag.CREAD));
+    }
+
+    @Test
+    void ptyNameRejectsFailedOpenpty() {
+        IOException e = assertThrows(IOException.class, () -> JniNativePty.ptyName(-1, new byte[64]));
+        assertTrue(e.getMessage().contains("-1"), e.getMessage());
+    }
+
+    @Test
+    void ptyNameReadsDeviceName() throws IOException {
+        byte[] buf = new byte[64];
+        byte[] device = "/dev/pts/7".getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(device, 0, buf, 0, device.length);
+        assertEquals("/dev/pts/7", JniNativePty.ptyName(0, buf));
+    }
+
+    @Test
+    void ptyNameRejectsUnterminatedDeviceName() {
+        byte[] buf = new byte[64];
+        Arrays.fill(buf, (byte) 'x');
+        assertThrows(IOException.class, () -> JniNativePty.ptyName(0, buf));
     }
 }
