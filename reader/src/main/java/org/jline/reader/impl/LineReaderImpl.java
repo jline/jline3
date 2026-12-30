@@ -2831,21 +2831,19 @@ public class LineReaderImpl implements LineReader, Flushable {
     }
 
     protected boolean viYankWholeLine() {
-        int s, e;
-        int p = buf.cursor();
-        while (buf.move(-1) == -1 && buf.prevChar() != '\n')
-            ;
-        s = buf.cursor();
-        for (int i = 0; i < repeatCount; i++) {
-            while (buf.move(1) == 1 && buf.prevChar() != '\n')
-                ;
+        int start = findbol();
+        int end = start;
+        int lines = count;
+        while (lines > 0 && end < buf.length()) {
+            if (buf.atChar(end) == '\n') {
+                lines--;
+            }
+            end++;
         }
-        e = buf.cursor();
-        yankBuffer = buf.substring(s, e);
+        yankBuffer = buf.substring(start, end);
         if (!yankBuffer.endsWith("\n")) {
             yankBuffer += "\n";
         }
-        buf.cursor(p);
         return true;
     }
 

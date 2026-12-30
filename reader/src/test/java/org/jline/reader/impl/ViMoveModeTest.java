@@ -510,6 +510,24 @@ class ViMoveModeTest extends ReaderTestSupport {
     }
 
     @Test
+    void testYankWholeLineWithoutCount() {
+        TestBuffer b = new TestBuffer("sushi").escape().append("YP").enter();
+        assertLine("sushi\nsushi", b);
+    }
+
+    @Test
+    void testYankWholeLineAtStartOfLine() {
+        // From column zero of the second line, yank one line and put it above the first.
+        TestBuffer b = new TestBuffer("first")
+                .escape()
+                .append("osecond")
+                .escape()
+                .append("01YkP")
+                .enter();
+        assertLine("second\nfirst\nsecond", b);
+    }
+
+    @Test
     void testYankLines() {
         /*
          * Yank whole line and put after
