@@ -84,6 +84,32 @@ public abstract class JniNativePty extends AbstractPty implements Pty {
         return name;
     }
 
+    /**
+     * Returns the slave device name {@code openpty} wrote into {@code buf}.
+     *
+     * <p>{@code openpty} leaves the descriptor and name buffers untouched when it fails, so a
+     * caller that ignores its return code builds a pty whose master and slave are both descriptor
+     * 0 (standard input) and then reads and writes that descriptor instead of a pty.
+     *
+     * @param res the value returned by {@link CLibrary#openpty}
+     * @param buf the name buffer passed to {@code openpty}
+     * @return the slave device name
+     * @throws IOException if {@code openpty} failed, or wrote a name with no terminating NUL
+     */
+    protected static String ptyName(int res, byte[] buf) throws IOException {
+        if (res != 0) {
+            throw new IOException("Unable to open pty: openpty() returned " + res);
+        }
+        int len = 0;
+        while (len < buf.length && buf[len] != 0) {
+            len++;
+        }
+        if (len == buf.length) {
+            throw new IOException("Unable to open pty: openpty() returned an unterminated device name");
+        }
+        return new String(buf, 0, len);
+    }
+
     @Override
     public void close() throws IOException {
         if (master > 0) {
