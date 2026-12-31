@@ -2831,21 +2831,19 @@ public class LineReaderImpl implements LineReader, Flushable {
     }
 
     protected boolean viYankWholeLine() {
-        int s, e;
-        int p = buf.cursor();
-        while (buf.move(-1) == -1 && buf.prevChar() != '\n')
-            ;
-        s = buf.cursor();
-        for (int i = 0; i < repeatCount; i++) {
-            while (buf.move(1) == 1 && buf.prevChar() != '\n')
-                ;
+        int start = findbol();
+        int end = start;
+        int lines = count;
+        while (lines > 0 && end < buf.length()) {
+            if (buf.atChar(end) == '\n') {
+                lines--;
+            }
+            end++;
         }
-        e = buf.cursor();
-        yankBuffer = buf.substring(s, e);
+        yankBuffer = buf.substring(start, end);
         if (!yankBuffer.endsWith("\n")) {
             yankBuffer += "\n";
         }
-        buf.cursor(p);
         return true;
     }
 
@@ -3940,11 +3938,18 @@ public class LineReaderImpl implements LineReader, Flushable {
      */
     protected boolean viPutAfter() {
         if (yankBuffer.indexOf('\n') >= 0) {
-            while (buf.move(1) == 1 && buf.currChar() != '\n')
-                ;
-            buf.move(1);
-            putString(yankBuffer);
-            buf.move(-yankBuffer.length());
+            buf.cursor(findeol());
+            String text = yankBuffer;
+            if (buf.cursor() == buf.length() && text.endsWith("\n")) {
+                // The last line has no separator. Move the yanked newline to the front.
+                putString("\n");
+                text = text.substring(0, text.length() - 1);
+            } else {
+                buf.move(1);
+            }
+            int start = buf.cursor();
+            putString(text);
+            buf.cursor(start);
         } else if (!yankBuffer.isEmpty()) {
             if (buf.cursor() < buf.length()) {
                 buf.move(1);
@@ -3959,10 +3964,10 @@ public class LineReaderImpl implements LineReader, Flushable {
 
     protected boolean viPutBefore() {
         if (yankBuffer.indexOf('\n') >= 0) {
-            while (buf.move(-1) == -1 && buf.prevChar() != '\n')
-                ;
+            int start = findbol();
+            buf.cursor(start);
             putString(yankBuffer);
-            buf.move(-yankBuffer.length());
+            buf.cursor(start);
         } else if (!yankBuffer.isEmpty()) {
             if (buf.cursor() > 0) {
                 buf.move(-1);

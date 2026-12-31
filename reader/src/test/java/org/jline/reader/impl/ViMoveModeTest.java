@@ -510,6 +510,55 @@ class ViMoveModeTest extends ReaderTestSupport {
     }
 
     @Test
+    void testYankWholeLineWithoutCount() {
+        TestBuffer b = new TestBuffer("sushi").escape().append("YP").enter();
+        assertLine("sushi\nsushi", b);
+    }
+
+    @Test
+    void testYankWholeLineAtStartOfLine() {
+        // From column zero of the second line, yank one line and put it above the first.
+        TestBuffer b = new TestBuffer("first")
+                .escape()
+                .append("osecond")
+                .escape()
+                .append("01YkP")
+                .enter();
+        assertLine("second\nfirst\nsecond", b);
+    }
+
+    @Test
+    void testPutAfterFinalLine() {
+        TestBuffer b = new TestBuffer("sushi").escape().append("Ypiz").enter();
+        assertLine("sushi\nzsushi", b);
+    }
+
+    @Test
+    void testPutBeforeAtStartOfLine() {
+        TestBuffer b = new TestBuffer("first")
+                .escape()
+                .append("osecond")
+                .escape()
+                .append("0YPix")
+                .enter();
+        assertLine("first\nxsecond\nsecond", b);
+    }
+
+    @Test
+    void testLinewisePutWithSupplementaryCharacter() {
+        for (String command : new String[] {"YPix", "Ypix"}) {
+            TestBuffer b = new TestBuffer("one")
+                    .escape()
+                    .append("o🌍b")
+                    .escape()
+                    .append(command)
+                    .enter();
+            String expected = command.equals("YPix") ? "one\nx🌍b\n🌍b" : "one\n🌍b\nx🌍b";
+            assertLine(expected, b);
+        }
+    }
+
+    @Test
     void testYankLines() {
         /*
          * Yank whole line and put after
