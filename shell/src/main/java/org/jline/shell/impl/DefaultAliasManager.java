@@ -13,8 +13,10 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.*;
 
+import org.jline.reader.impl.ReaderUtils;
 import org.jline.shell.AliasManager;
 
 /**
@@ -167,7 +169,9 @@ public class DefaultAliasManager implements AliasManager {
             return;
         }
         Files.createDirectories(persistFile.getParent());
-        try (PrintWriter writer = new PrintWriter(Files.newBufferedWriter(persistFile))) {
+        ReaderUtils.createOwnerOnlyFile(persistFile);
+        try (PrintWriter writer = new PrintWriter(
+                Files.newBufferedWriter(persistFile, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING))) {
             for (Map.Entry<String, String> entry : aliases.entrySet()) {
                 writer.println(entry.getKey() + "=" + entry.getValue());
             }

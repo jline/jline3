@@ -39,6 +39,7 @@ import org.jline.keymap.BindingReader;
 import org.jline.keymap.InBandResize;
 import org.jline.keymap.KeyMap;
 import org.jline.reader.Editor;
+import org.jline.reader.impl.ReaderUtils;
 import org.jline.terminal.Attributes;
 import org.jline.terminal.Attributes.ControlChar;
 import org.jline.terminal.Attributes.InputFlag;
@@ -1726,12 +1727,14 @@ public class Nano implements Editor {
         }
 
         public void persist() {
-            if (historyFile == null) {
+            if (historyFile == null || patterns.isEmpty()) {
                 return;
             }
             try {
-                try (BufferedWriter writer = Files.newBufferedWriter(
-                        historyFile.toAbsolutePath(), StandardOpenOption.WRITE, StandardOpenOption.CREATE)) {
+                Path path = historyFile.toAbsolutePath();
+                ReaderUtils.createOwnerOnlyFile(path);
+                try (BufferedWriter writer =
+                        Files.newBufferedWriter(path, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
                     for (String s : patterns) {
                         if (!s.trim().isEmpty()) {
                             writer.append(s);

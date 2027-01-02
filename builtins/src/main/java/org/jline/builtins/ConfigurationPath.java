@@ -12,6 +12,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import org.jline.reader.impl.ReaderUtils;
+
 /**
  * Manages configuration file paths for JLine applications.
  * <p>
@@ -86,7 +88,8 @@ public class ConfigurationPath {
     /**
      * Search configuration file from userConfig directory. Returns null if file is not found.
      * @param  name    Configuration file name
-     * @param  create  When true configuration file is created if not found.
+     * @param  create  When true configuration file is created if not found. On POSIX file systems
+     *                 it is created readable and writable by its owner only.
      * @return         Configuration file.
      * @throws         IOException   When we do not have read/write access to the file or directory.
      */
@@ -94,8 +97,8 @@ public class ConfigurationPath {
         Path out = null;
         Path path = confine(userConfig, name);
         if (path != null) {
-            if (!Files.exists(path) && create) {
-                Files.createFile(path);
+            if (create) {
+                ReaderUtils.createOwnerOnlyFile(path);
             }
             if (Files.exists(path)) {
                 out = path;

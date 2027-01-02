@@ -10,6 +10,7 @@ package org.jline.reader.impl;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -229,6 +230,40 @@ public class ReaderUtils {
         } catch (IOException ex) {
             Files.deleteIfExists(tmp);
             throw ex;
+        }
+    }
+
+    /**
+     * Creates an empty file restricted to its owner when it does not exist yet.
+     * <p>
+     * Files holding user input, such as histories or aliases, can contain secrets and must not
+     * be left group/world readable as the umask default (0644) would. On POSIX file systems the
+     * file is created with {@code rw-------} permissions (0600), on other file systems with the
+     * platform default. The permissions of an existing file are left untouched.
+     * <p>
+     * Callers should then open the file without {@link java.nio.file.StandardOpenOption#CREATE},
+     * so that a file removed in between is not silently re-created with the default permissions.
+     *
+     * @param path the file to create
+     * @return true if the file was created, false if it already existed
+     * @throws IOException if the file cannot be created
+     */
+    public static boolean createOwnerOnlyFile(Path path) throws IOException {
+        if (Files.exists(path)) {
+            return false;
+        }
+        try {
+            try {
+                Files.createFile(
+                        path, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+            } catch (UnsupportedOperationException e) {
+                // non-POSIX filesystem (e.g. Windows): fall back to default creation
+                Files.createFile(path);
+            }
+            return true;
+        } catch (FileAlreadyExistsException e) {
+            // created concurrently between the check and the call
+            return false;
         }
     }
 

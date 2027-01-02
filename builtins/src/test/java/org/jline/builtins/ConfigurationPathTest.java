@@ -8,11 +8,18 @@
  */
 package org.jline.builtins;
 
+import java.nio.file.FileSystem;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermissions;
 
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+
+import com.google.common.jimfs.Configuration;
+import com.google.common.jimfs.Jimfs;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -28,6 +35,38 @@ class ConfigurationPathTest {
         assertNotNull(resolved);
         assertTrue(resolved.startsWith(userConfig.toRealPath()));
         assertTrue(Files.exists(resolved));
+    }
+
+    @Test
+    void getUserConfigCreatesOwnerOnlyFile(@TempDir Path userConfig) throws Exception {
+        Assumptions.assumeTrue(Files.getFileStore(userConfig).supportsFileAttributeView(PosixFileAttributeView.class));
+        ConfigurationPath configPath = new ConfigurationPath((Path) null, userConfig);
+
+        Path created = configPath.getUserConfig("history", true);
+        assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(created)));
+    }
+
+    @Test
+    void getUserConfigKeepsPermissionsOfExistingFile(@TempDir Path userConfig) throws Exception {
+        Assumptions.assumeTrue(Files.getFileStore(userConfig).supportsFileAttributeView(PosixFileAttributeView.class));
+        Path existing = Files.createFile(userConfig.resolve("history"));
+        Files.setPosixFilePermissions(existing, PosixFilePermissions.fromString("rw-r--r--"));
+        ConfigurationPath configPath = new ConfigurationPath((Path) null, userConfig);
+
+        Path resolved = configPath.getUserConfig("history", true);
+        assertEquals("rw-r--r--", PosixFilePermissions.toString(Files.getPosixFilePermissions(resolved)));
+    }
+
+    @Test
+    void getUserConfigCreatesFileOnNonPosixFileSystem() throws Exception {
+        try (FileSystem fs = Jimfs.newFileSystem(Configuration.windows())) {
+            Path userConfig = Files.createDirectories(fs.getPath("C:\\config"));
+            ConfigurationPath configPath = new ConfigurationPath((Path) null, userConfig);
+
+            Path created = configPath.getUserConfig("history", true);
+            assertNotNull(created);
+            assertTrue(Files.exists(created));
+        }
     }
 
     @Test
