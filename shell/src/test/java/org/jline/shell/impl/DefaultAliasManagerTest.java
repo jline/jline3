@@ -11,8 +11,12 @@ package org.jline.shell.impl;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.List;
 
 import org.jline.shell.AliasManager;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -103,6 +107,32 @@ class DefaultAliasManagerTest {
         mgr2.load();
         assertEquals("ls -la", mgr2.getAlias("ll"));
         assertEquals("git status", mgr2.getAlias("gs"));
+    }
+
+    @Test
+    void saveCreatesOwnerOnlyFile(@TempDir Path tempDir) throws IOException {
+        Assumptions.assumeTrue(Files.getFileStore(tempDir).supportsFileAttributeView(PosixFileAttributeView.class));
+        Path file = tempDir.resolve("aliases.txt");
+
+        DefaultAliasManager mgr = new DefaultAliasManager(file);
+        mgr.setAlias("db", "mysql -psecret");
+        mgr.save();
+
+        assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)));
+    }
+
+    @Test
+    void saveReplacesPreviousContent(@TempDir Path tempDir) throws IOException {
+        Path file = tempDir.resolve("aliases.txt");
+
+        DefaultAliasManager mgr = new DefaultAliasManager(file);
+        mgr.setAlias("ll", "ls -la");
+        mgr.setAlias("gs", "git status");
+        mgr.save();
+        mgr.removeAlias("ll");
+        mgr.save();
+
+        assertEquals(List.of("gs=git status"), Files.readAllLines(file));
     }
 
     @Test

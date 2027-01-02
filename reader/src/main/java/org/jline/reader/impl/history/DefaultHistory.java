@@ -9,13 +9,11 @@
 package org.jline.reader.impl.history;
 
 import java.io.*;
-import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermission;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.time.DateTimeException;
 import java.time.Instant;
 import java.util.*;
@@ -398,8 +396,12 @@ public class DefaultHistory implements History {
             if (!Files.exists(parent)) {
                 Files.createDirectories(parent);
             }
-            createWithOwnerOnlyPermissions(path.toAbsolutePath());
-            // Append new items to the history file. createWithOwnerOnlyPermissions guarantees the
+            if (!createOwnerOnlyFile(path.toAbsolutePath())) {
+                // A pre-existing file (e.g. created by an older JLine without this fix) keeps its
+                // current permissions; we don't silently tighten it, but warn so the user can.
+                warnIfAccessibleByOthers(path.toAbsolutePath());
+            }
+            // Append new items to the history file. createOwnerOnlyFile guarantees the
             // file exists, so CREATE is intentionally omitted: should the file be removed in the
             // narrow window before this open, fail with NoSuchFileException rather than silently
             // re-creating it with umask-default (group/world readable) permissions.
@@ -418,38 +420,6 @@ public class DefaultHistory implements History {
             }
         }
         setLastLoaded(path, items.size());
-    }
-
-    /**
-     * Creates the history file restricted to the owner when it does not exist yet.
-     * History lines can contain secrets typed on the command line, so the file
-     * must not be left group/world readable as the umask default (0644) would.
-     * On non-POSIX filesystems the file is created with the platform default.
-     */
-    private static void createWithOwnerOnlyPermissions(Path path) throws IOException {
-        if (Files.exists(path)) {
-            // A pre-existing file (e.g. created by an older JLine without this fix) keeps its
-            // current permissions; we don't silently tighten it, but warn so the user can.
-            warnIfAccessibleByOthers(path);
-            return;
-        }
-        try {
-            Files.createFile(
-                    path,
-                    PosixFilePermissions.asFileAttribute(
-                            EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)));
-        } catch (FileAlreadyExistsException e) {
-            // created concurrently between the check and the call — warn if the
-            // other creator left the file group/world readable
-            warnIfAccessibleByOthers(path);
-        } catch (UnsupportedOperationException e) {
-            // non-POSIX filesystem (e.g. Windows): fall back to default creation
-            try {
-                Files.createFile(path);
-            } catch (FileAlreadyExistsException ignore) {
-                // created concurrently (no POSIX perms to warn about)
-            }
-        }
     }
 
     private static final Set<Path> WARNED_INSECURE_PERMS = Collections.synchronizedSet(new HashSet<>());
